@@ -19,6 +19,7 @@ package fstab
 
 import (
 	"bufio"
+	"bytes"
 	"fmt"
 	"io"
 	"os"
@@ -41,6 +42,10 @@ type Line struct {
 	Options    []string
 	DumpFreq   int
 	FsckOrder  int
+
+	// commentOrBlank holds a comment or blank line read from an existing fstab file.
+	// Such lines are never matched for replacement and are written back unchanged.
+	commentOrBlank *string
 }
 
 // Write writes an fstab file at the given location including the given fstab lines
@@ -86,6 +91,12 @@ func Update(s *sys.System, fstabFile string, oldLines, newLines []Line) (err err
 	var fstabLines []Line
 	for scanner.Scan() {
 		line := scanner.Text()
+		// fstab(5): blank lines and lines starting with '#' are ignored. Keep them as they are
+		// instead of failing: files edited by an admin or another tool commonly have them.
+		if trimmed := strings.TrimSpace(line); trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			fstabLines = append(fstabLines, Line{commentOrBlank: &line})
+			continue
+		}
 		fstabLine, err := fstabLineFromFields(strings.Fields(line))
 		if err != nil {
 			return fmt.Errorf("invalid fstab line '%s': %w", line, err)
@@ -116,6 +127,10 @@ func Update(s *sys.System, fstabFile string, oldLines, newLines []Line) (err err
 func updateFstabLines(lines []Line, oldLines, newLines []Line) []Line {
 	var fstabLines []Line
 	for _, line := range lines {
+		if line.commentOrBlank != nil {
+			fstabLines = append(fstabLines, line)
+			continue
+		}
 		if i := matchFstabLine(line, oldLines); i >= 0 {
 			fstabLines = append(fstabLines, newLines[i])
 		} else {
@@ -126,8 +141,15 @@ func updateFstabLines(lines []Line, oldLines, newLines []Line) []Line {
 }
 
 func writeFstabLines(w io.Writer, fstabLines []Line) error {
-	tw := tabwriter.NewWriter(w, 1, 4, 1, ' ', 0)
+	// Format all entries as a single tabwriter block so they share column widths, then put the
+	// comment and blank lines back in place. Passing those through tabwriter would end the block
+	// at each of them and expand the tabs inside them.
+	var entries bytes.Buffer
+	tw := tabwriter.NewWriter(&entries, 1, 4, 1, ' ', 0)
 	for _, fLine := range fstabLines {
+		if fLine.commentOrBlank != nil {
+			continue
+		}
 		_, err := fmt.Fprintf( // #nosec G705
 			tw, "%s\t%s\t%s\t%s\t%d\t%d\n",
 			fLine.Device, fLine.MountPoint, fLine.FileSystem,
@@ -137,8 +159,26 @@ func writeFstabLines(w io.Writer, fstabLines []Line) error {
 			return err
 		}
 	}
+	if err := tw.Flush(); err != nil {
+		return err
+	}
 
-	return tw.Flush()
+	for _, fLine := range fstabLines {
+		var line string
+		if fLine.commentOrBlank != nil {
+			line = *fLine.commentOrBlank + "\n"
+		} else {
+			// tabwriter emits exactly one output line per input line, in order.
+			var err error
+			if line, err = entries.ReadString('\n'); err != nil {
+				return err
+			}
+		}
+		if _, err := io.WriteString(w, line); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // matchFstabLine compares device, mountpoint, filesystem and options of the given fstab line, with the
