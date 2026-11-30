@@ -123,7 +123,7 @@ func (g *Grub) InstallLive(i InstallCtx) error {
 		return fmt.Errorf("installing grub config: %w", err)
 	}
 
-	entry, err := g.installKernelInitrd(i.RootDir, i.Target, liveBootPath)
+	entry, err := g.installKernelInitrd(i.RootDir, i.Target, liveBootPath, isFipsCmdline(i.KernelCmdline))
 	if err != nil {
 		return fmt.Errorf("installing kernel+initrd: %w", err)
 	}
@@ -168,7 +168,8 @@ func (g *Grub) Install(i InstallCtx) error {
 		return fmt.Errorf("installing grub config: %w", err)
 	}
 
-	entry, err := g.installKernelInitrd(i.RootDir, i.Target, "", i.InitrdExtensions...)
+	fips := isFipsCmdline(i.KernelCmdline) || isFipsCmdline(i.RecKernelCmdline)
+	entry, err := g.installKernelInitrd(i.RootDir, i.Target, "", fips, i.InitrdExtensions...)
 	if err != nil {
 		return fmt.Errorf("installing kernel+initrd: %w", err)
 	}
@@ -564,12 +565,12 @@ func (g *Grub) readIDAndName(rootPath string) (osID string, displayName string, 
 //
 // This function takes a rootPath to find and copy kernel and initrd from there. The espDir parameter
 // is the target path where artifacts will be copied to. The subfolder specifies the location under espDir
-// where artifacts will be copied (mostly used on live images to specify a "boot" folder). The snapshotID parameter
-// is an identifier of the non default generated grubBootEntry. Finally kernelCmdline provides the kernel arguments
-// for the generated grubBootEntries.
+// where artifacts will be copied (mostly used on live images to specify a "boot" folder). The fips parameter makes
+// the kernel .hmac file mandatory, as it is required to boot in FIPS mode, otherwise it is only copied if present.
+// Finally extensions are the CPIO files stacked into the initrd.
 //
-// Returns a grubBootEntry list with two items, one defined as a default entry and another one identified with the provided ID.
-func (g *Grub) installKernelInitrd(rootPath, espDir, subfolder string, extensions ...string) (grubBootEntry, error) {
+// Returns a grubBootEntry with the kernel and initrd paths relative to espDir.
+func (g *Grub) installKernelInitrd(rootPath, espDir, subfolder string, fips bool, extensions ...string) (grubBootEntry, error) {
 	g.s.Logger().Info("Installing kernel/initrd")
 	entry := grubBootEntry{}
 
@@ -594,15 +595,19 @@ func (g *Grub) installKernelInitrd(rootPath, espDir, subfolder string, extension
 		return entry, fmt.Errorf("copying kernel '%s': %w", kernel, err)
 	}
 
-	// Copy kernel .hmac in order to enable FIPS.
+	// Copy kernel .hmac in order to enable FIPS. It is only required to boot in FIPS mode,
+	// as only then the initrd checks the kernel integrity with it.
 	kernelHmac, err := vfs.FindKernelHmac(g.s.FS(), kernel)
-	if err != nil {
+	switch {
+	case err == nil:
+		err = vfs.CopyFile(g.s.FS(), kernelHmac, targetDir)
+		if err != nil {
+			return entry, fmt.Errorf("copying kernel hmac '%s': %w", kernelHmac, err)
+		}
+	case fips:
 		return entry, fmt.Errorf("finding kernel hmac '%s': %w", kernel, err)
-	}
-
-	err = vfs.CopyFile(g.s.FS(), kernelHmac, targetDir)
-	if err != nil {
-		return entry, fmt.Errorf("copying kernel hmac '%s': %w", kernelHmac, err)
+	default:
+		g.s.Logger().Warn("Kernel hmac not found, the system can not boot in FIPS mode: %s", err.Error())
 	}
 
 	initrdPath, err := g.findInitrd(kernel)
@@ -671,6 +676,11 @@ func (g *Grub) installNetbootKernelInitrd(rootPath, target string) (grubBootEntr
 	entry.Initrd = filepath.Join("/", liveBootPath, Initrd)
 
 	return entry, nil
+}
+
+// isFipsCmdline returns true if the given kernel command line boots the system in FIPS mode
+func isFipsCmdline(cmdline string) bool {
+	return slices.Contains(strings.Fields(cmdline), "fips=1")
 }
 
 // findInitrd returns the initrd sitting next to the given kernel file

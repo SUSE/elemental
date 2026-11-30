@@ -154,6 +154,35 @@ var _ = Describe("Grub tests", Label("bootloader", "grub"), func() {
 		Expect(vfs.Exists(tfs, "/target/dir/boot/loader/entries/active")).To(BeTrue())
 		Expect(vfs.Exists(tfs, "/target/dir/boot/loader/entries/recovery")).To(BeFalse())
 	})
+	It("Installs a kernel without hmac if FIPS is not enabled", func() {
+		Expect(tfs.Remove("/target/dir/usr/lib/modules/6.14.4-1-default/.vmlinuz.hmac")).To(Succeed())
+
+		Expect(grub.Install(i)).To(Succeed())
+
+		Expect(vfs.Exists(tfs, "/target/dir/boot/opensuse-tumbleweed/6.14.4-1-default/vmlinuz")).To(BeTrue())
+		Expect(vfs.Exists(tfs, "/target/dir/boot/opensuse-tumbleweed/6.14.4-1-default/.vmlinuz.hmac")).To(BeFalse())
+		Expect(vfs.Exists(tfs, "/target/dir/boot/opensuse-tumbleweed/6.14.4-1-default/initrd")).To(BeTrue())
+	})
+	DescribeTable("Fails to install a kernel without hmac if FIPS is enabled",
+		func(cmdline, recCmdline string) {
+			Expect(tfs.Remove("/target/dir/usr/lib/modules/6.14.4-1-default/.vmlinuz.hmac")).To(Succeed())
+			i.KernelCmdline = cmdline
+			i.RecKernelCmdline = recCmdline
+
+			err := grub.Install(i)
+			Expect(err).To(MatchError(ContainSubstring("installing kernel+initrd: finding kernel hmac")))
+		},
+		Entry("in the kernel command line", "console=ttyS0 fips=1 boot=LABEL=EFI", ""),
+		Entry("in the recovery kernel command line", "console=ttyS0", "console=ttyS0 fips=1"),
+	)
+	It("Fails to install a live kernel without hmac if FIPS is enabled", func() {
+		Expect(tfs.Remove("/target/dir/usr/lib/modules/6.14.4-1-default/.vmlinuz.hmac")).To(Succeed())
+		i.Target = "/iso/dir"
+		i.KernelCmdline = "fips=1"
+
+		err := grub.InstallLive(i)
+		Expect(err).To(MatchError(ContainSubstring("installing kernel+initrd: finding kernel hmac")))
+	})
 	It("Mirrors the kernel device trees to the ESP", func() {
 		dtbDir := "/target/dir/usr/lib/modules/6.14.4-1-default/dtb"
 		Expect(vfs.MkdirAll(tfs, filepath.Join(dtbDir, "starfive"), vfs.DirPerm)).To(Succeed())
