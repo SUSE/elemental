@@ -28,6 +28,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"go.yaml.in/yaml/v3"
 
 	"github.com/suse/elemental/v3/pkg/bootloader"
 	"github.com/suse/elemental/v3/pkg/deployment"
@@ -41,6 +42,20 @@ import (
 func TestInstallerMediaSuite(t *testing.T) {
 	RegisterFailHandler(Fail)
 	RunSpecs(t, "InstallerMedia test suite")
+}
+
+// dtbBootloader installs device trees to the live media, as GRUB does for kernels shipping them
+type dtbBootloader struct {
+	*bootloader.None
+	fs vfs.FS
+}
+
+func (b dtbBootloader) InstallLive(i bootloader.InstallCtx) error {
+	dir := filepath.Join(i.Target, bootloader.DeviceTreesDir, "starfive")
+	if err := vfs.MkdirAll(b.fs, dir, vfs.DirPerm); err != nil {
+		return err
+	}
+	return b.fs.WriteFile(filepath.Join(dir, "jh7110-starfive-visionfive-2-v1.3b.dtb"), []byte("dtb"), vfs.FilePerm)
 }
 
 var _ = Describe("InstallerMedia", Label("installermedia"), func() {
@@ -139,6 +154,112 @@ var _ = Describe("InstallerMedia", Label("installermedia"), func() {
 			{"qemu-img", "convert", "-f", "raw", "-O", "qcow2", "/some/dir/build/elemental-installer/disk.raw", "/some/dir/build/installer.qcow2"},
 		})).To(Succeed())
 		Expect(vfs.Exists(fs, "/some/dir/build/installer.qcow2.sha256")).To(BeTrue())
+	})
+	It("Includes the device trees in the EFI partition of an installation ISO", func() {
+		sideEffects["xorriso"] = func(args ...string) ([]byte, error) {
+			Expect(fs.WriteFile("/some/dir/build/installer.iso", []byte("data"), vfs.FilePerm)).To(Succeed())
+			return []byte{}, nil
+		}
+		d.SourceOS = deployment.NewDirSrc("/some/root")
+
+		iso := installer.NewMedia(
+			context.Background(), s, installer.ISO,
+			installer.WithBootloader(dtbBootloader{None: bootloader.NewNone(s), fs: fs}),
+		)
+		iso.OutputDir = "/some/dir/build"
+
+		Expect(iso.Build(d)).To(Succeed())
+		Expect(runner.GetCmds()).To(ContainElement(SatisfyAll(
+			HaveExactElements("rsync", "--archive", "--recursive", "--no-links",
+				HaveSuffix("/liveroot/dtb/"), HaveSuffix("/esp/dtb/")),
+		)))
+		Expect(runner.GetCmds()).To(ContainElement(HaveExactElements(
+			"mcopy", "-s", "-i", HaveSuffix("/esp.img"), HaveSuffix("/esp/dtb"), "::",
+		)))
+	})
+	It("Creates an installation ISO without device trees if the kernel ships none", func() {
+		sideEffects["xorriso"] = func(args ...string) ([]byte, error) {
+			Expect(fs.WriteFile("/some/dir/build/installer.iso", []byte("data"), vfs.FilePerm)).To(Succeed())
+			return []byte{}, nil
+		}
+		d.SourceOS = deployment.NewDirSrc("/some/root")
+
+		iso := installer.NewMedia(context.Background(), s, installer.ISO, installer.WithBootloader(bootloader.NewNone(s)))
+		iso.OutputDir = "/some/dir/build"
+
+		Expect(iso.Build(d)).To(Succeed())
+		for _, cmd := range runner.GetCmds() {
+			Expect(cmd).NotTo(ContainElement(HaveSuffix("/esp/dtb")))
+			Expect(cmd).NotTo(ContainElement(HaveSuffix("/esp/dtb/")))
+		}
+	})
+	It("Includes the installer media device trees in the ESP of a customized disk image", func() {
+		d = deployment.New(deployment.WithRecoveryPartition(0))
+		d.Installer = deployment.LiveInstaller{}
+		installDesc, err := yaml.Marshal(d)
+		Expect(err).NotTo(HaveOccurred())
+
+		// Extract an installer media with device trees
+		sideEffects["xorriso"] = func(args ...string) ([]byte, error) {
+			idx := slices.Index(args, "-extract")
+			if idx < 0 {
+				return []byte{}, nil
+			}
+			src, dst := args[idx+1], args[idx+2]
+			if src == "/" {
+				dtbDir := filepath.Join(dst, bootloader.DeviceTreesDir, "starfive")
+				Expect(vfs.MkdirAll(fs, dtbDir, vfs.DirPerm)).To(Succeed())
+				Expect(fs.WriteFile(filepath.Join(dtbDir, "board.dtb"), []byte("dtb"), vfs.FilePerm)).To(Succeed())
+				return []byte{}, nil
+			}
+			Expect(vfs.MkdirAll(fs, filepath.Dir(dst), vfs.DirPerm)).To(Succeed())
+			Expect(fs.WriteFile(dst, installDesc, vfs.FilePerm)).To(Succeed())
+			return []byte{}, nil
+		}
+		sideEffects["grub2-editenv"] = func(args ...string) ([]byte, error) {
+			if args[1] == "set" {
+				Expect(fs.WriteFile(args[0], []byte(strings.Join(args[2:], "\n")), vfs.FilePerm)).To(Succeed())
+			}
+			return []byte{}, nil
+		}
+		var partConfs []string
+		sideEffects["systemd-repart"] = func(args ...string) ([]byte, error) {
+			for _, arg := range args {
+				dir, ok := strings.CutPrefix(arg, "--definitions=")
+				if !ok {
+					continue
+				}
+				entries, err := fs.ReadDir(dir)
+				Expect(err).NotTo(HaveOccurred())
+				for _, entry := range entries {
+					data, err := fs.ReadFile(filepath.Join(dir, entry.Name()))
+					Expect(err).NotTo(HaveOccurred())
+					partConfs = append(partConfs, string(data))
+				}
+			}
+			Expect(fs.WriteFile("/some/dir/build/installer2.raw", []byte("data"), vfs.FilePerm)).To(Succeed())
+			return []byte("[]"), nil
+		}
+
+		_, err = fs.Create("/some/dir/installer.iso")
+		Expect(err).To(Succeed())
+
+		disk := installer.NewMedia(context.Background(), s, installer.Disk, installer.WithBootloader(bootloader.NewNone(s)))
+		disk.InputFile = "/some/dir/installer.iso"
+		disk.OutputDir = "/some/dir/build"
+		disk.Name = "installer2"
+
+		Expect(disk.Customize(d)).To(Succeed())
+
+		// The ESP gets the device trees, the recovery partition does not duplicate them
+		Expect(partConfs).To(ContainElement(SatisfyAll(
+			ContainSubstring("Label=EFI"),
+			MatchRegexp(`(?m)^CopyFiles=\S+/extracted-iso/dtb:/dtb$`),
+		)))
+		Expect(partConfs).To(ContainElement(SatisfyAll(
+			ContainSubstring("Label=RECOVERY"),
+			MatchRegexp(`(?m)^ExcludeFiles=\S+/extracted-iso/dtb$`),
+		)))
 	})
 	It("parses image types", func() {
 		for imgType, expected := range map[string]struct {

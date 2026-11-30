@@ -199,6 +199,21 @@ var _ = Describe("Grub tests", Label("bootloader", "grub"), func() {
 		}})).To(Succeed())
 		Expect(vfs.IsDir(tfs, "/target/dir/boot/dtb")).To(BeTrue())
 	})
+	It("Mirrors the kernel device trees to the LiveOS image", func() {
+		dtbDir := "/target/dir/usr/lib/modules/6.14.4-1-default/dtb"
+		Expect(vfs.MkdirAll(tfs, dtbDir, vfs.DirPerm)).To(Succeed())
+		i.Target = "/iso/dir"
+
+		Expect(grub.InstallLive(i)).To(Succeed())
+
+		src, err := tfs.RawPath(dtbDir)
+		Expect(err).NotTo(HaveOccurred())
+		target, err := tfs.RawPath("/iso/dir/dtb")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(runner.IncludesCmds([][]string{{
+			"rsync", "--archive", "--recursive", "--no-links", "--delete", src + "/", target + "/",
+		}})).To(Succeed())
+	})
 	It("Leaves the ESP device trees untouched if the kernel ships none", func() {
 		Expect(grub.Install(i)).To(Succeed())
 

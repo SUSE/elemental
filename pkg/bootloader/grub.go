@@ -65,13 +65,16 @@ func NewGrub(s *sys.System, opts ...Option) *Grub {
 }
 
 const (
+	// DeviceTreesDir is the ESP directory holding the device trees, where U-Boot looks for the one it passes
+	// to EFI applications.
+	DeviceTreesDir = "dtb"
+
 	OsReleasePath  = "/etc/os-release"
 	Initrd         = "initrd"
 	DefaultBootID  = "active"
 	RecoveryBootID = "recovery"
 
 	liveBootPath       = "/boot"
-	dtbDir             = "dtb"
 	grubEnvFile        = "grubenv"
 	netbootDisplayName = "Elemental"
 )
@@ -127,6 +130,12 @@ func (g *Grub) InstallLive(i InstallCtx) error {
 	if err != nil {
 		return fmt.Errorf("installing kernel+initrd: %w", err)
 	}
+
+	err = g.installDeviceTrees(i.RootDir, i.Target)
+	if err != nil {
+		return fmt.Errorf("installing device trees: %w", err)
+	}
+
 	entry.CmdLine = i.KernelCmdline
 
 	err = g.writeGrubConfig(filepath.Join(i.Target, liveBootPath, "grub2"), grubLiveCfg, entry)
@@ -502,18 +511,19 @@ func (g *Grub) installGrub(rootPath, espDir string) error {
 }
 
 // installDeviceTrees mirrors the device trees shipped with the kernel of the given root tree, found at
-// /usr/lib/modules/<version>/dtb, to the dtb directory of the ESP. This is where U-Boot looks for the
-// device tree named by its fdtfile variable before starting an EFI application, so the kernel is booted with
-// a device tree matching its version and including the U-Boot fixups, e.g. the memory size or the memory
-// reserved by OpenSBI. The ESP only holds the device trees of the last installed kernel, as U-Boot loads them
-// before GRUB selects a boot entry. Nothing is done if the kernel does not ship device trees.
+// /usr/lib/modules/<version>/dtb, to the dtb directory of the given ESP tree, or of the installer media
+// tree the ESP is populated from. This is where U-Boot looks for the device tree named by its fdtfile
+// variable before starting an EFI application, so the kernel is booted with a device tree matching its
+// version and including the U-Boot fixups, e.g. the memory size or the memory reserved by OpenSBI. The ESP
+// only holds the device trees of the last installed kernel, as U-Boot loads them before GRUB selects a
+// boot entry. Nothing is done if the kernel does not ship device trees.
 func (g *Grub) installDeviceTrees(rootPath, espDir string) error {
 	_, kernelVersion, err := vfs.FindKernel(g.s.FS(), rootPath)
 	if err != nil {
 		return fmt.Errorf("finding kernel: %w", err)
 	}
 
-	srcDir := filepath.Join(rootPath, "usr", "lib", "modules", kernelVersion, dtbDir)
+	srcDir := filepath.Join(rootPath, "usr", "lib", "modules", kernelVersion, DeviceTreesDir)
 	if ok, _ := vfs.IsDir(g.s.FS(), srcDir, true); !ok {
 		g.s.Logger().Debug("No device trees found at %s", srcDir)
 		return nil
@@ -521,7 +531,7 @@ func (g *Grub) installDeviceTrees(rootPath, espDir string) error {
 
 	g.s.Logger().Info("Syncing device trees to ESP...")
 
-	target := filepath.Join(espDir, dtbDir)
+	target := filepath.Join(espDir, DeviceTreesDir)
 	err = vfs.MkdirAll(g.s.FS(), target, vfs.DirPerm)
 	if err != nil {
 		return fmt.Errorf("creating dir '%s': %w", target, err)
