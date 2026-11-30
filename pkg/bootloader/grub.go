@@ -71,6 +71,7 @@ const (
 	RecoveryBootID = "recovery"
 
 	liveBootPath       = "/boot"
+	dtbDir             = "dtb"
 	grubEnvFile        = "grubenv"
 	netbootDisplayName = "Elemental"
 )
@@ -170,6 +171,11 @@ func (g *Grub) Install(i InstallCtx) error {
 	entry, err := g.installKernelInitrd(i.RootDir, i.Target, "", i.InitrdExtensions...)
 	if err != nil {
 		return fmt.Errorf("installing kernel+initrd: %w", err)
+	}
+
+	err = g.installDeviceTrees(i.RootDir, i.Target)
+	if err != nil {
+		return fmt.Errorf("installing device trees: %w", err)
 	}
 
 	displayName := entry.DisplayName
@@ -489,6 +495,42 @@ func (g *Grub) installGrub(rootPath, espDir string) error {
 	err = r.SyncData(filepath.Join(rootPath, "/usr/share/grub2"), target)
 	if err != nil {
 		return fmt.Errorf("syncing grub files: %w", err)
+	}
+
+	return nil
+}
+
+// installDeviceTrees mirrors the device trees shipped with the kernel of the given root tree, found at
+// /usr/lib/modules/<version>/dtb, to the dtb directory of the ESP. This is where U-Boot looks for the
+// device tree named by its fdtfile variable before starting an EFI application, so the kernel is booted with
+// a device tree matching its version and including the U-Boot fixups, e.g. the memory size or the memory
+// reserved by OpenSBI. The ESP only holds the device trees of the last installed kernel, as U-Boot loads them
+// before GRUB selects a boot entry. Nothing is done if the kernel does not ship device trees.
+func (g *Grub) installDeviceTrees(rootPath, espDir string) error {
+	_, kernelVersion, err := vfs.FindKernel(g.s.FS(), rootPath)
+	if err != nil {
+		return fmt.Errorf("finding kernel: %w", err)
+	}
+
+	srcDir := filepath.Join(rootPath, "usr", "lib", "modules", kernelVersion, dtbDir)
+	if ok, _ := vfs.IsDir(g.s.FS(), srcDir, true); !ok {
+		g.s.Logger().Debug("No device trees found at %s", srcDir)
+		return nil
+	}
+
+	g.s.Logger().Info("Syncing device trees to ESP...")
+
+	target := filepath.Join(espDir, dtbDir)
+	err = vfs.MkdirAll(g.s.FS(), target, vfs.DirPerm)
+	if err != nil {
+		return fmt.Errorf("creating dir '%s': %w", target, err)
+	}
+
+	// Since we are copying to a vfat filesystem we have to skip symlinks.
+	r := rsync.NewRsync(g.s, rsync.WithFlags("--archive", "--recursive", "--no-links"))
+	err = r.MirrorData(srcDir, target, nil, nil)
+	if err != nil {
+		return fmt.Errorf("syncing device trees: %w", err)
 	}
 
 	return nil
