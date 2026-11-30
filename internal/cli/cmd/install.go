@@ -20,6 +20,7 @@ package cmd
 import (
 	"context"
 	"fmt"
+	"runtime"
 
 	"github.com/urfave/cli/v3"
 )
@@ -37,6 +38,7 @@ type InstallFlags struct {
 	Local                bool
 	CryptoPolicy         string
 	Snapshotter          string
+	Platform             string
 }
 
 var InstallArgs InstallFlags
@@ -46,7 +48,10 @@ func NewInstallCommand(appName string, action func(context.Context, *cli.Command
 		Name:      "install",
 		Usage:     "Install an OCI image on a target system",
 		UsageText: fmt.Sprintf("%s install [OPTIONS]", appName),
-		Action:    action,
+		Before: func(ctx context.Context, cmd *cli.Command) (context.Context, error) {
+			return ctx, setSystemPlatform(cmd, InstallArgs.Platform)
+		},
+		Action: action,
 		Flags: []cli.Flag{
 			&cli.StringFlag{
 				Name:        configFlg,
@@ -114,6 +119,12 @@ func NewInstallCommand(appName string, action func(context.Context, *cli.Command
 				Usage:       "Snapshotter [snapper, overwrite]",
 				Value:       "snapper",
 				Destination: &InstallArgs.Snapshotter,
+			},
+			&cli.StringFlag{
+				Name:        platformFlg,
+				Usage:       platformDesc,
+				Destination: &InstallArgs.Platform,
+				Value:       fmt.Sprintf("linux/%s", runtime.GOARCH),
 			},
 		},
 	}
