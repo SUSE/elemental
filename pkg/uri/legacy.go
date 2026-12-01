@@ -15,9 +15,9 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-package source
+package uri
 
-// Support for the deprecated "file://./<path>" form for relative manifest URIs
+// Support for the deprecated "file://./<path>" form for relative references
 
 import (
 	"fmt"
@@ -25,9 +25,11 @@ import (
 	"strings"
 )
 
-func RewriteLegacyRelativeURI(ref string) (string, bool) {
+// RewriteLegacyRelative rewrites the deprecated "file://./<path>" form as the
+// relative reference "./<path>". The boolean reports whether ref was rewritten.
+func RewriteLegacyRelative(ref string) (string, bool) {
 	u, err := url.Parse(ref)
-	if err != nil || u.Scheme != File.String() || u.Host != "." {
+	if err != nil || u.Scheme != File || u.Host != "." {
 		return ref, false
 	}
 
@@ -39,6 +41,8 @@ func RewriteLegacyRelativeURI(ref string) (string, bool) {
 	return rel.String(), true
 }
 
+// LegacyRelativeWarning is the warning logged when a deprecated relative form
+// is rewritten.
 func LegacyRelativeWarning(ref, rewritten string) string {
-	return fmt.Sprintf("%q uses the deprecated %s://./<path> form and will stop working in a future release; use the relative reference %q instead", ref, File, rewritten)
+	return fmt.Sprintf("%q uses a deprecated form for a relative path and will stop working in a future release; use the relative reference %q instead", ref, rewritten)
 }

@@ -21,6 +21,7 @@ import (
 	"context"
 	"fmt"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 
 	"github.com/urfave/cli/v3"
@@ -122,8 +123,25 @@ func loadDescriptionFile(s *sys.System, file string, d *deployment.Deployment) e
 	if err != nil {
 		return fmt.Errorf("could not unmarshal config file: %w", err)
 	}
+	// Relative image source paths resolve against the description file
+	if err = d.ResolveSources(s.FS(), filepath.Dir(file)); err != nil {
+		return fmt.Errorf("resolving image sources of description file '%s': %w", file, err)
+	}
 	s.Logger().Info("Loaded deployment description file: %s", file)
 	return nil
+}
+
+// imageSource parses an image source given on the command line. Relative
+// paths resolve against the working directory.
+func imageSource(s *sys.System, ref, srcType string) (*deployment.ImageSource, error) {
+	src, err := deployment.NewSrc(ref, srcType)
+	if err != nil {
+		return nil, err
+	}
+	if err = src.Resolve(s.FS(), ""); err != nil {
+		return nil, err
+	}
+	return src, nil
 }
 
 // setBootloader configures the bootloader for the given deployment with the given flags
@@ -185,7 +203,7 @@ func applyInstallFlags(s *sys.System, d *deployment.Deployment, flags *cmdpkg.In
 	}
 
 	if flags.OperatingSystemImage != "" {
-		srcOS, err := deployment.NewSrcFromURI(flags.OperatingSystemImage)
+		srcOS, err := imageSource(s, flags.OperatingSystemImage, flags.OperatingSystemType)
 		if err != nil {
 			return fmt.Errorf("failed parsing OS source URI ('%s'): %w", flags.OperatingSystemImage, err)
 		}
@@ -193,7 +211,7 @@ func applyInstallFlags(s *sys.System, d *deployment.Deployment, flags *cmdpkg.In
 	}
 
 	if flags.Overlay != "" {
-		overlay, err := deployment.NewSrcFromURI(flags.Overlay)
+		overlay, err := imageSource(s, flags.Overlay, flags.OverlayType)
 		if err != nil {
 			return fmt.Errorf("failed parsing overlay source URI ('%s'): %w", flags.Overlay, err)
 		}

@@ -18,76 +18,30 @@ limitations under the License.
 package source
 
 import (
-	"fmt"
-	"net/url"
-	"path/filepath"
-
 	"github.com/suse/elemental/v3/pkg/log"
+	"github.com/suse/elemental/v3/pkg/uri"
 )
 
-// Check and normalize URIs, converting relative file URIs to canonical
-// file:///abs/path/filename syntax.
+// ResolveURI resolves a release manifest reference against baseDir with
+// uri.Resolve and validates the result, so invalid manifest sources are
+// reported when the reference is read rather than when it is used.
 func ResolveURI(ref, baseDir string, logger log.Logger) (string, error) {
 	// legacy-file-dot-uri
-	if rewritten, warn := RewriteLegacyRelativeURI(ref); warn {
-		logger.Warn("%s", LegacyRelativeWarning(ref, rewritten))
+	if rewritten, warn := uri.RewriteLegacyRelative(ref); warn {
+		logger.Warn("%s", uri.LegacyRelativeWarning(ref, rewritten))
 		ref = rewritten
 	}
 
-	uri, err := resolveURI(ref, baseDir, logger)
+	u, err := uri.Resolve(ref, baseDir)
 	if err != nil {
 		return "", err
 	}
 
-	if _, err = ParseFromURI(uri); err != nil {
+	resolved := u.String()
+	if _, err = ParseFromURI(resolved); err != nil {
 		return "", err
 	}
 
-	logger.Debug("Resolved manifest URI %q to %q", ref, uri)
-	return uri, nil
-}
-
-func resolveURI(ref, baseDir string, logger log.Logger) (string, error) {
-	u, err := url.Parse(ref)
-	if err != nil {
-		return "", fmt.Errorf("parsing manifest uri: %w", err)
-	}
-
-	switch u.Scheme {
-	case "":
-		absBase, err := filepath.Abs(baseDir)
-		if err != nil {
-			return "", fmt.Errorf("resolving base directory %q: %w", baseDir, err)
-		}
-
-		// The trailing slash makes the base a directory, so references resolve
-		// inside it instead of replacing its last segment
-		base := &url.URL{Scheme: File.String(), Path: absBase + "/"}
-		u = base.ResolveReference(u)
-	case File.String():
-	default:
-		return ref, nil
-	}
-
-	p, err := filePath(ref, u)
-	if err != nil {
-		return "", err
-	}
-	return FileURI(p)
-}
-
-func FileURI(p string) (string, error) {
-	abs, err := filepath.Abs(p)
-	if err != nil {
-		return "", fmt.Errorf("resolving absolute path of %q: %w", p, err)
-	}
-	return (&url.URL{Scheme: File.String(), Path: abs}).String(), nil
-}
-
-// filePath returns the cleaned filesystem path a local file URI refers to.
-func filePath(uri string, u *url.URL) (string, error) {
-	if u.Opaque != "" || (u.Host != "" && u.Host != "localhost") {
-		return "", fmt.Errorf("unsupported file uri %q: use file:///<path> or a relative reference", uri)
-	}
-	return filepath.Clean(u.Path), nil
+	logger.Debug("Resolved manifest URI %q to %q", ref, resolved)
+	return resolved, nil
 }

@@ -56,7 +56,7 @@ build-disk: $(BUILD_DIR) image
 		--privileged \
 		$(ELEMENTAL_IMAGE_REPO):$(VERSION) \
 		--debug install $(BUILD_ARGS) \
-		--os-image $(OS_IMG):$(OS_VERSION) \
+		--os-image oci://$(OS_IMG):$(OS_VERSION) \
 		--target $${TARGET} \
 		--cmdline "console=ttyS0,115200" \
 		--config /build/config.sh

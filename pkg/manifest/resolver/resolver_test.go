@@ -30,6 +30,7 @@ import (
 	"github.com/suse/elemental/v3/pkg/log"
 	"github.com/suse/elemental/v3/pkg/manifest/resolver"
 	"github.com/suse/elemental/v3/pkg/manifest/source"
+	"github.com/suse/elemental/v3/pkg/uri"
 )
 
 const (
@@ -283,7 +284,7 @@ func (s SourceReaderMock) Read(m *source.ReleaseManifestSource) ([]byte, error) 
 }
 
 func fileURI(p string) string {
-	uri, err := source.FileURI(p)
+	uri, err := uri.FileURI(p)
 	Expect(err).ToNot(HaveOccurred())
 	return uri
 }

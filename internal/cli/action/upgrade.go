@@ -91,14 +91,14 @@ func digestUpgradeSetup(s *sys.System, flags *cmdpkg.UpgradeFlags) (*deployment.
 		return nil, fmt.Errorf("deployment not found")
 	}
 
-	srcOS, err := deployment.NewSrcFromURI(flags.OperatingSystemImage)
+	srcOS, err := imageSource(s, flags.OperatingSystemImage, flags.OperatingSystemType)
 	if err != nil {
 		return nil, fmt.Errorf("failed parsing OS source URI ('%s'): %w", flags.OperatingSystemImage, err)
 	}
 	d.SourceOS = srcOS
 
 	if flags.Overlay != "" {
-		overlay, err := deployment.NewSrcFromURI(flags.Overlay)
+		overlay, err := imageSource(s, flags.Overlay, flags.OverlayType)
 		if err != nil {
 			return nil, fmt.Errorf("failed parsing overlay source URI ('%s'): %w", flags.Overlay, err)
 		}

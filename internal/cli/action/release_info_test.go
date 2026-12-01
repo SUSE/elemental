@@ -112,8 +112,12 @@ components:
 		Expect(cliCmd.Run(ctx, []string{"", "https://example.com/manifest.yaml"})).To(MatchError(ContainSubstring("manifest source type 'https' is not supported")))
 	})
 
-	It("treats bare arguments that are not existing files as OCI references", func() {
-		Expect(cliCmd.Run(ctx, []string{"", "registry.example.com/bar:00|11"})).To(MatchError(ContainSubstring("invalid OCI image reference")))
+	It("treats bare arguments as local files, even if they do not exist", func() {
+		Expect(cliCmd.Run(ctx, []string{"", "registry.example.com/bar:1.0"})).To(MatchError(ContainSubstring("reading manifest from source")))
+	})
+
+	It("rejects invalid OCI references", func() {
+		Expect(cliCmd.Run(ctx, []string{"", "oci://registry.example.com/bar:00|11"})).To(MatchError(ContainSubstring("invalid OCI image reference")))
 	})
 
 	It("tests various options of release-info command", func() {

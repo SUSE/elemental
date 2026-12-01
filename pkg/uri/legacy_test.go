@@ -15,19 +15,19 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-package source_test
+package uri_test
 
 import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
-	"github.com/suse/elemental/v3/pkg/manifest/source"
+	"github.com/suse/elemental/v3/pkg/uri"
 )
 
-var _ = Describe("Legacy file://./ references", Label("release-manifest"), func() {
+var _ = Describe("Legacy file://./ references", Label("uri"), func() {
 	DescribeTable("rewrites the deprecated form to a relative reference",
 		func(ref, expected string) {
-			rewritten, warn := source.RewriteLegacyRelativeURI(ref)
+			rewritten, warn := uri.RewriteLegacyRelative(ref)
 			Expect(warn).To(BeTrue())
 			Expect(rewritten).To(Equal(expected))
 		},
@@ -42,7 +42,7 @@ var _ = Describe("Legacy file://./ references", Label("release-manifest"), func(
 
 	DescribeTable("leaves other references untouched",
 		func(ref string) {
-			rewritten, warn := source.RewriteLegacyRelativeURI(ref)
+			rewritten, warn := uri.RewriteLegacyRelative(ref)
 			Expect(warn).To(BeFalse())
 			Expect(rewritten).To(Equal(ref))
 		},
@@ -55,7 +55,7 @@ var _ = Describe("Legacy file://./ references", Label("release-manifest"), func(
 	)
 
 	It("names both forms in the warning", func() {
-		msg := source.LegacyRelativeWarning("file://./bar.yaml", "./bar.yaml")
+		msg := uri.LegacyRelativeWarning("file://./bar.yaml", "./bar.yaml")
 		Expect(msg).To(ContainSubstring(`"file://./bar.yaml"`))
 		Expect(msg).To(ContainSubstring("deprecated"))
 		Expect(msg).To(ContainSubstring(`"./bar.yaml"`))

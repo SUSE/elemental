@@ -70,13 +70,13 @@ var _ = Describe("Upgrade action", Label("upgrade"), func() {
 	})
 	It("fails to start the upgrade if the deployment file does not exist", func() {
 		Expect(tfs.RemoveAll("/etc/elemental")).To(Succeed())
-		cmd.UpgradeArgs.OperatingSystemImage = "my.registry.org/my/image:test"
+		cmd.UpgradeArgs.OperatingSystemImage = "oci://my.registry.org/my/image:test"
 		err = action.Upgrade(context.Background(), cliCmd)
 		Expect(err).To(HaveOccurred())
 		Expect(err).To(MatchError("deployment not found"))
 	})
 	It("fails if the setup is inconsistent", func() {
-		cmd.UpgradeArgs.OperatingSystemImage = "my.registry.org/my/image:test"
+		cmd.UpgradeArgs.OperatingSystemImage = "oci://my.registry.org/my/image:test"
 		err = action.Upgrade(context.Background(), cliCmd)
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring("inconsistent deployment"))
@@ -85,13 +85,13 @@ var _ = Describe("Upgrade action", Label("upgrade"), func() {
 		cmd.UpgradeArgs.OperatingSystemImage = "https://example.com/my/image"
 		err = action.Upgrade(context.Background(), cliCmd)
 		Expect(err).To(HaveOccurred())
-		Expect(err.Error()).To(ContainSubstring("image source type not supported"))
+		Expect(err.Error()).To(ContainSubstring(`image source scheme "https" not supported`))
 	})
 	It("fails if the given overlay uri is not valid", func() {
-		cmd.UpgradeArgs.OperatingSystemImage = "my.registry.org/my/image:test"
+		cmd.UpgradeArgs.OperatingSystemImage = "oci://my.registry.org/my/image:test"
 		cmd.UpgradeArgs.Overlay = "https://example.com/overlay-data"
 		err = action.Upgrade(context.Background(), cliCmd)
 		Expect(err).To(HaveOccurred())
-		Expect(err.Error()).To(ContainSubstring("image source type not supported"))
+		Expect(err.Error()).To(ContainSubstring(`image source scheme "https" not supported`))
 	})
 })

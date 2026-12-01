@@ -63,6 +63,17 @@ type link struct {
 
 // ExtractTarball extracts a .tar, .tar.gz or .tar.bz2 taball file to the given target.
 // Compression detection is rudimentary and only based on file name extension.
+// IsTarball reports whether the given path names a tarball ExtractTarball can
+// extract, judging by its suffix.
+func IsTarball(path string) bool {
+	for _, suffix := range []string{".tar", ".tar.gz", ".tar.bz2"} {
+		if strings.HasSuffix(path, suffix) {
+			return true
+		}
+	}
+	return false
+}
+
 func ExtractTarball(ctx context.Context, s *sys.System, tarball string, target string, filters ...Filter) error {
 	sourceFile, err := s.FS().OpenFile(tarball, os.O_RDONLY, vfs.FilePerm)
 	if err != nil {

@@ -27,12 +27,14 @@ import (
 type InstallerFlags struct {
 	InstallSpec          InstallFlags
 	OperatingSystemImage string
+	OperatingSystemType  string
 	ConfigScript         string
 	Local                bool
 	Verify               bool
 	Name                 string
 	OutputDir            string
 	Overlay              string
+	OverlayType          string
 	Label                string
 	KernelCmdLine        string
 	Type                 string
@@ -61,6 +63,11 @@ func NewBuildInstallerCommand(appName string, action func(context.Context, *cli.
 				Name:        "install-overlay",
 				Usage:       overlayDesc,
 				Destination: &InstallerArgs.InstallSpec.Overlay,
+			},
+			&cli.StringFlag{
+				Name:        "install-overlay-type",
+				Usage:       overlayTypeDesc,
+				Destination: &InstallerArgs.InstallSpec.OverlayType,
 			},
 			&cli.StringFlag{
 				Name:        "install-target",
@@ -107,9 +114,19 @@ func NewBuildInstallerCommand(appName string, action func(context.Context, *cli.
 				Required:    true,
 			},
 			&cli.StringFlag{
+				Name:        osImgTypeFlg,
+				Usage:       osImgTypeDesc,
+				Destination: &InstallerArgs.OperatingSystemType,
+			},
+			&cli.StringFlag{
 				Name:        overlayFlg,
-				Usage:       "URI of the data to include in installer media",
+				Usage:       "Data to include in the installer media: oci://<reference> for an OCI image, or a local path or file:// URI",
 				Destination: &InstallerArgs.Overlay,
+			},
+			&cli.StringFlag{
+				Name:        overlayTypeFlg,
+				Usage:       "Type of the local data to include in the installer media: 'dir', 'raw' or 'tar' (inferred if unset)",
+				Destination: &InstallerArgs.OverlayType,
 			},
 			&cli.StringFlag{
 				Name:        "label",

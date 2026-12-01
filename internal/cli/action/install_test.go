@@ -88,7 +88,7 @@ var _ = Describe("Install action", Label("install"), func() {
 	})
 	It("fails to start installing if the configuration file can't be read", func() {
 		cmd.InstallArgs.Target = "/dev/device"
-		cmd.InstallArgs.OperatingSystemImage = "my.registry.org/my/image:test"
+		cmd.InstallArgs.OperatingSystemImage = "oci://my.registry.org/my/image:test"
 		cmd.InstallArgs.Description = "doesntexist"
 		err = action.Install(context.Background(), cliCmd)
 		Expect(err).To(HaveOccurred())
@@ -96,7 +96,7 @@ var _ = Describe("Install action", Label("install"), func() {
 	})
 	It("fails if the setup is inconsistent", func() {
 		cmd.InstallArgs.Target = "/dev/device"
-		cmd.InstallArgs.OperatingSystemImage = "my.registry.org/my/image:test"
+		cmd.InstallArgs.OperatingSystemImage = "oci://my.registry.org/my/image:test"
 		cmd.InstallArgs.Description = "/configDir/bad_config.yaml"
 		err = action.Install(context.Background(), cliCmd)
 		Expect(err).To(HaveOccurred())
@@ -107,6 +107,6 @@ var _ = Describe("Install action", Label("install"), func() {
 		cmd.InstallArgs.OperatingSystemImage = "https://example.com/my/image"
 		err = action.Install(context.Background(), cliCmd)
 		Expect(err).To(HaveOccurred())
-		Expect(err.Error()).To(ContainSubstring("image source type not supported"))
+		Expect(err.Error()).To(ContainSubstring(`image source scheme "https" not supported`))
 	})
 })

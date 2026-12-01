@@ -28,7 +28,11 @@ const (
 
 	// --os-image flag name and description
 	osImgFlg  = "os-image"
-	osImgDesc = "URI to the image containing the operating system"
+	osImgDesc = "Operating system image: oci://<reference> for an OCI image, or a local path or file:// URI"
+
+	// --os-image-type flag name and description
+	osImgTypeFlg  = "os-image-type"
+	osImgTypeDesc = "Type of a local operating system image: 'dir', 'raw' or 'tar' (inferred if unset)"
 
 	// --config flag name and description
 	configFlg  = "config"
@@ -36,7 +40,11 @@ const (
 
 	// --overlay flag name and description
 	overlayFlg  = "overlay"
-	overlayDesc = "URI of the overlay content for the OS image"
+	overlayDesc = "Overlay content for the OS image: oci://<reference> for an OCI image, or a local path or file:// URI"
+
+	// --overlay-type flag name and description
+	overlayTypeFlg  = "overlay-type"
+	overlayTypeDesc = "Type of a local overlay: 'dir', 'raw' or 'tar' (inferred if unset)"
 
 	// --create-boot-entry flag name and description
 	createBootFlg  = "create-boot-entry"

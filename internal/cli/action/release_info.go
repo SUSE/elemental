@@ -21,7 +21,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"net/url"
 	"path/filepath"
 	"strings"
 
@@ -112,12 +111,6 @@ func resolveManifest(system *sys.System, uri string, local bool) (*resolver.Reso
 func resolveSource(s *sys.System, arg string) (string, error) {
 	if arg == "" {
 		return "", fmt.Errorf("no file or OCI image provided to release-info")
-	}
-
-	if u, err := url.Parse(arg); err == nil && u.Scheme == "" {
-		if ok, _ := vfs.Exists(s.FS(), arg); !ok {
-			arg = fmt.Sprintf("%s://%s", source.OCI, arg)
-		}
 	}
 
 	return source.ResolveURI(arg, "", s.Logger())
