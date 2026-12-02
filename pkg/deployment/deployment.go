@@ -909,6 +909,20 @@ func (d *Deployment) IsFipsEnabled() bool {
 // DeepCopy returns deep copy of the current Deployment object. Note the deep copy
 // is based on yaml.Marshal and yaml.Unmarshal, hence it is subject to the defined
 // marshalling behavior with custom marshallers and type decorators.
+// ResolveSources resolves the relative paths of local image sources against
+// baseDir and infers the types not set explicitly. See ImageSource.Resolve.
+func (d *Deployment) ResolveSources(fs vfs.FS, baseDir string) error {
+	for _, src := range []*ImageSource{d.SourceOS, d.OverlayTree, d.Installer.OverlayTree} {
+		if src == nil || src.IsEmpty() {
+			continue
+		}
+		if err := src.Resolve(fs, baseDir); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (d Deployment) DeepCopy() (*Deployment, error) {
 	data, err := yaml.Marshal(d)
 	if err != nil {

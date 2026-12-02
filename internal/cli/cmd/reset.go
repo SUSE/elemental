@@ -48,9 +48,19 @@ func NewResetCommand(appName string, action func(context.Context, *cli.Command) 
 				Destination: &InstallArgs.OperatingSystemImage,
 			},
 			&cli.StringFlag{
+				Name:        osImgTypeFlg,
+				Usage:       osImgTypeDesc,
+				Destination: &InstallArgs.OperatingSystemType,
+			},
+			&cli.StringFlag{
 				Name:        overlayFlg,
 				Usage:       overlayDesc,
 				Destination: &InstallArgs.Overlay,
+			},
+			&cli.StringFlag{
+				Name:        overlayTypeFlg,
+				Usage:       overlayTypeDesc,
+				Destination: &InstallArgs.OverlayType,
 			},
 			&cli.BoolFlag{
 				Name:        createBootFlg,

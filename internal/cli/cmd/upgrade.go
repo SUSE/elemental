@@ -26,8 +26,10 @@ import (
 
 type UpgradeFlags struct {
 	OperatingSystemImage string
+	OperatingSystemType  string
 	ConfigScript         string
 	Overlay              string
+	OverlayType          string
 	Verify               bool
 	CreateBootEntry      bool
 	Local                bool
@@ -49,6 +51,11 @@ func NewUpgradeCommand(appName string, action func(context.Context, *cli.Command
 				Required:    true,
 			},
 			&cli.StringFlag{
+				Name:        osImgTypeFlg,
+				Usage:       osImgTypeDesc,
+				Destination: &UpgradeArgs.OperatingSystemType,
+			},
+			&cli.StringFlag{
 				Name:        configFlg,
 				Usage:       configDesc,
 				Destination: &UpgradeArgs.ConfigScript,
@@ -57,6 +64,11 @@ func NewUpgradeCommand(appName string, action func(context.Context, *cli.Command
 				Name:        overlayFlg,
 				Usage:       overlayDesc,
 				Destination: &UpgradeArgs.Overlay,
+			},
+			&cli.StringFlag{
+				Name:        overlayTypeFlg,
+				Usage:       overlayTypeDesc,
+				Destination: &UpgradeArgs.OverlayType,
 			},
 			&cli.BoolFlag{
 				Name:        verifyFlg,

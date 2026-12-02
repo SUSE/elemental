@@ -26,10 +26,12 @@ import (
 
 type InstallFlags struct {
 	OperatingSystemImage string
+	OperatingSystemType  string
 	Target               string
 	Description          string
 	ConfigScript         string
 	Overlay              string
+	OverlayType          string
 	CreateBootEntry      bool
 	Bootloader           string
 	KernelCmdline        string
@@ -65,9 +67,19 @@ func NewInstallCommand(appName string, action func(context.Context, *cli.Command
 				Destination: &InstallArgs.OperatingSystemImage,
 			},
 			&cli.StringFlag{
+				Name:        osImgTypeFlg,
+				Usage:       osImgTypeDesc,
+				Destination: &InstallArgs.OperatingSystemType,
+			},
+			&cli.StringFlag{
 				Name:        overlayFlg,
 				Usage:       overlayDesc,
 				Destination: &InstallArgs.Overlay,
+			},
+			&cli.StringFlag{
+				Name:        overlayTypeFlg,
+				Usage:       overlayTypeDesc,
+				Destination: &InstallArgs.OverlayType,
 			},
 			&cli.StringFlag{
 				Name:        "target",

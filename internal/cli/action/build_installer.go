@@ -77,7 +77,7 @@ func digestInstallerDeploymentSetup(s *sys.System, flags *cmdpkg.InstallerFlags)
 	// Recovery partition size will be determined during the build
 	d := deployment.New(deployment.WithRecoveryPartition(0))
 	if flags.Overlay != "" {
-		src, err := deployment.NewSrcFromURI(flags.Overlay)
+		src, err := imageSource(s, flags.Overlay, flags.OverlayType)
 		if err != nil {
 			return nil, fmt.Errorf("invalid overlay data URI (%s) to add into the installer: %w", flags.Overlay, err)
 		}
@@ -91,7 +91,7 @@ func digestInstallerDeploymentSetup(s *sys.System, flags *cmdpkg.InstallerFlags)
 		d.Installer.KernelCmdline = flags.KernelCmdLine
 	}
 
-	src, err := deployment.NewSrcFromURI(flags.OperatingSystemImage)
+	src, err := imageSource(s, flags.OperatingSystemImage, flags.OperatingSystemType)
 	if err != nil {
 		return nil, fmt.Errorf("invalid OS image URI (%s) to build installer: %w", flags.OperatingSystemImage, err)
 	}
@@ -158,7 +158,7 @@ func applyInstallSpec(s *sys.System, d *deployment.Deployment, flags cmdpkg.Inst
 	}
 
 	if flags.Overlay != "" {
-		overlay, err := deployment.NewSrcFromURI(flags.Overlay)
+		overlay, err := imageSource(s, flags.Overlay, flags.OverlayType)
 		if err != nil {
 			return fmt.Errorf("failed parsing overlay source URI ('%s'): %w", flags.Overlay, err)
 		}

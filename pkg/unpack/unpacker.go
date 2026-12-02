@@ -118,6 +118,8 @@ func NewUnpacker(s *sys.System, src *deployment.ImageSource, opts ...Opt) (Inter
 			opt(deployment.Tar, o)
 		}
 		return NewTarUnpacker(s, src.URI(), o.tarOpts...), nil
+	case src.Type() == deployment.File:
+		return nil, fmt.Errorf("type of local image source %q was not resolved", src.URI())
 	default:
 		return nil, fmt.Errorf("unsupported type of image source")
 	}

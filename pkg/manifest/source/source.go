@@ -20,9 +20,8 @@ package source
 import (
 	"fmt"
 	"net/url"
-	"path/filepath"
 
-	"github.com/google/go-containerregistry/pkg/name"
+	"github.com/suse/elemental/v3/pkg/uri"
 )
 
 type ReleaseManifestSourceType int
@@ -60,14 +59,14 @@ type ReleaseManifestSource struct {
 }
 
 // ParseFromURI validates the given URI and parses it to a release manifest source
-func ParseFromURI(uri string) (*ReleaseManifestSource, error) {
-	u, err := url.Parse(uri)
+func ParseFromURI(rawURI string) (*ReleaseManifestSource, error) {
+	u, err := url.Parse(rawURI)
 	if err != nil {
 		return nil, fmt.Errorf("parsing manifest source uri: %w", err)
 	}
 
 	if u.Scheme == "" {
-		return nil, fmt.Errorf("missing scheme in source uri: '%s'", uri)
+		return nil, fmt.Errorf("missing scheme in source uri: '%s'", rawURI)
 	}
 
 	srcType, err := ParseType(u.Scheme)
@@ -75,18 +74,18 @@ func ParseFromURI(uri string) (*ReleaseManifestSource, error) {
 		return nil, fmt.Errorf("parsing manifest source type: %w", err)
 	}
 
-	source := u.Opaque
-	if source == "" {
-		source = filepath.Join(u.Host, u.Path)
-	}
-
+	var source string
 	switch srcType {
 	case File:
-		source = filepath.Clean(source)
-	case OCI:
-		if _, err := name.ParseReference(source); err != nil {
-			return nil, fmt.Errorf("invalid OCI image reference: %w", err)
+		if source, err = uri.FilePath(u); err != nil {
+			return nil, fmt.Errorf("%w in %q", err, rawURI)
 		}
+	case OCI:
+		ref, err := uri.OCIReference(u)
+		if err != nil {
+			return nil, err
+		}
+		source = ref.String()
 	}
 
 	return &ReleaseManifestSource{
