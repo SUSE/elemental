@@ -24,10 +24,12 @@ import (
 	"path/filepath"
 
 	"github.com/suse/elemental/v3/internal/butane"
+	v0 "github.com/suse/elemental/v3/internal/config/v0"
 	"github.com/suse/elemental/v3/internal/image"
 	"github.com/suse/elemental/v3/pkg/cache"
 	"github.com/suse/elemental/v3/pkg/extractor"
 	"github.com/suse/elemental/v3/pkg/hauler"
+	"github.com/suse/elemental/v3/pkg/helm"
 	"github.com/suse/elemental/v3/pkg/http"
 	"github.com/suse/elemental/v3/pkg/manifest/resolver"
 	"github.com/suse/elemental/v3/pkg/manifest/source"
@@ -164,21 +166,9 @@ func (m *Manager) downloadFile(ctx context.Context, url, dest string) error {
 // ConfigureComponents configures the components defined in the provided configuration
 // and returns the resolved release manifest from said configuration.
 func (m *Manager) ConfigureComponents(ctx context.Context, conf *image.Configuration, output Output) (rm *resolver.ResolvedManifest, err error) {
-	if m.rmResolver == nil {
-		defaultResolver, err := defaultManifestResolver(m.system, output, m.local, m.cache)
-		if err != nil {
-			return nil, fmt.Errorf("using default release manifest resolver: %w", err)
-		}
-		m.rmResolver = defaultResolver
-	}
-
-	rm, err = m.rmResolver.Resolve(conf.Release.ManifestURI)
+	rm, err = m.resolveManifest(conf, output)
 	if err != nil {
-		return nil, fmt.Errorf("resolving release manifest at uri '%s': %w", conf.Release.ManifestURI, err)
-	}
-
-	if err = rm.CheckElementalVersion(m.system.Logger(), version.Version()); err != nil {
-		return nil, fmt.Errorf("core platform not supported with current elemental version: %w", err)
+		return nil, err
 	}
 
 	if err = m.configureNetworkOnFirstboot(conf, output); err != nil {
@@ -202,6 +192,48 @@ func (m *Manager) ConfigureComponents(ctx context.Context, conf *image.Configura
 
 	if err = m.configureSystem(ctx, conf, output, rm, extensions); err != nil {
 		return nil, fmt.Errorf("configuring ignition: %w", err)
+	}
+
+	return rm, nil
+}
+
+// NewConfigDirManager returns a Manager for the configuration directory configDir, with
+// the default Helm configurator storing charts under output. It is the setup shared by
+// 'customize' and 'render'.
+func NewConfigDirManager(s *sys.System, configDir string, output Output, c *cache.Cache, airgap bool) *Manager {
+	valuesResolver := &helm.ValuesResolver{
+		FS:        s.FS(),
+		ValuesDir: v0.Dir(configDir).HelmValuesDir(),
+	}
+
+	h := NewHelm(valuesResolver, s.Logger())
+	h.FS = s.FS()
+	h.Puller = helm.NewPuller(s)
+	h.Cache = c
+	h.ChartsDir = output.HelmChartsStoreDir()
+	h.Airgap = airgap
+
+	return NewManager(s, h, WithCache(c), WithAirgap(airgap))
+}
+
+// resolveManifest resolves the release manifest referenced by conf and checks that
+// its core platform is supported by this elemental version.
+func (m *Manager) resolveManifest(conf *image.Configuration, output Output) (*resolver.ResolvedManifest, error) {
+	if m.rmResolver == nil {
+		defaultResolver, err := defaultManifestResolver(m.system, output, m.local, m.cache)
+		if err != nil {
+			return nil, fmt.Errorf("using default release manifest resolver: %w", err)
+		}
+		m.rmResolver = defaultResolver
+	}
+
+	rm, err := m.rmResolver.Resolve(conf.Release.ManifestURI)
+	if err != nil {
+		return nil, fmt.Errorf("resolving release manifest at uri '%s': %w", conf.Release.ManifestURI, err)
+	}
+
+	if err = rm.CheckElementalVersion(m.system.Logger(), version.Version()); err != nil {
+		return nil, fmt.Errorf("core platform not supported with current elemental version: %w", err)
 	}
 
 	return rm, nil

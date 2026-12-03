@@ -118,12 +118,17 @@ func WriteIgnitionFile(s *sys.System, butane any, ignitionFile string) error {
 
 // TranslateBytes translates the given butane configuration to ignition bytes
 func TranslateBytes(s *sys.System, butane any) ([]byte, error) {
+	return TranslateBytesWithOptions(s, butane, common.TranslateBytesOptions{Pretty: true})
+}
+
+// TranslateBytesWithOptions translates the given butane configuration to ignition bytes using the given options
+func TranslateBytesWithOptions(s *sys.System, butane any, opts common.TranslateBytesOptions) ([]byte, error) {
 	butaneBytes, err := yaml.Marshal(butane)
 	if err != nil {
 		return nil, fmt.Errorf("failed marshalling butane configuration: %w", err)
 	}
 
-	ignitionBytes, report, err := config.TranslateBytes(butaneBytes, common.TranslateBytesOptions{Pretty: true})
+	ignitionBytes, report, err := config.TranslateBytes(butaneBytes, opts)
 	if err != nil {
 		return nil, fmt.Errorf("failed translating Butane config: %w\nReport: %v", err, report)
 	}

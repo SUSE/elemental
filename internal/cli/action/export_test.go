@@ -19,3 +19,6 @@ package action
 
 // ResolveOverlayPaths exposes resolveOverlayPaths for testing
 var ResolveOverlayPaths = resolveOverlayPaths
+
+// ParseNodeFlag exposes parseNodeFlag for testing
+var ParseNodeFlag = parseNodeFlag

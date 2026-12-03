@@ -30,12 +30,10 @@ import (
 
 	cmdpkg "github.com/suse/elemental/v3/internal/cli/cmd"
 	"github.com/suse/elemental/v3/internal/config"
-	v0 "github.com/suse/elemental/v3/internal/config/v0"
 	"github.com/suse/elemental/v3/internal/customize"
 	"github.com/suse/elemental/v3/internal/image"
 	"github.com/suse/elemental/v3/pkg/cache"
 	"github.com/suse/elemental/v3/pkg/extractor"
-	"github.com/suse/elemental/v3/pkg/helm"
 	"github.com/suse/elemental/v3/pkg/sys"
 	"github.com/suse/elemental/v3/pkg/sys/platform"
 	"github.com/suse/elemental/v3/pkg/sys/vfs"
@@ -172,7 +170,7 @@ func setupCustomizeRunner(
 
 	return &customize.Runner{
 		System:        s,
-		ConfigManager: setupConfigManager(s, args.ConfigDir, output, c, args.Airgap),
+		ConfigManager: config.NewConfigDirManager(s, args.ConfigDir, output, c, args.Airgap),
 		FileExtractor: extr,
 	}, nil
 }
@@ -212,27 +210,6 @@ func resolveCacheDir(s *sys.System, cacheDir, configDir string, policy cache.Pol
 	}
 
 	return "", fmt.Errorf("cache directory '%s' does not exist, make sure it is mounted", cacheDir)
-}
-
-func setupConfigManager(s *sys.System, configDir string, output config.Output, c *cache.Cache, airgap bool) *config.Manager {
-	valuesResolver := &helm.ValuesResolver{
-		FS:        s.FS(),
-		ValuesDir: v0.Dir(configDir).HelmValuesDir(),
-	}
-
-	helmConfigurator := config.NewHelm(valuesResolver, s.Logger())
-	helmConfigurator.FS = s.FS()
-	helmConfigurator.Puller = helm.NewPuller(s)
-	helmConfigurator.Cache = c
-	helmConfigurator.ChartsDir = output.HelmChartsStoreDir()
-	helmConfigurator.Airgap = airgap
-
-	return config.NewManager(
-		s,
-		helmConfigurator,
-		config.WithCache(c),
-		config.WithAirgap(airgap),
-	)
 }
 
 func setupFileExtractor(ctx context.Context, s *sys.System, outDir config.Output, c *cache.Cache) (extr *extractor.OCIFileExtractor, err error) {
