@@ -140,8 +140,8 @@ This is a two step process, first applies the defaults delta and then applies th
 defined at file granularity, meaning the entire file is copied when the delta is applied. This way customized files are
 always kept during upgrades, having preference over the defaults delta in case of overlaps. Customized files always win.
 
-> **NOTE:** SE Linux extended attributes are not merged, snapshotted directories are always relabelled according to the current
-> SE Linux policy.
+> **NOTE:** SELinux extended attributes are not merged, snapshotted directories are always relabelled according to the current
+> SELinux policy.
 
 #### Merge combinations
 
