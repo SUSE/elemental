@@ -187,7 +187,7 @@ var _ = Describe("Policy refresh", Label("selinux"), func() {
 		Expect(fs.RemoveAll(etcStore)).To(Succeed())
 		Expect(selinux.ChrootedRefreshPolicy(context.Background(), s, root, selinux.SelinuxTargetedPolicyType)).To(Succeed())
 		Expect(runner.IncludesCmds([][]string{{"semodule"}})).NotTo(Succeed())
-		Expect(buffer.String()).To(ContainSubstring("No SE Linux policy store found"))
+		Expect(buffer.String()).To(ContainSubstring("No SELinux policy store found"))
 	})
 
 	It("fails on semodule command error", func() {
