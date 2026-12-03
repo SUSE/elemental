@@ -1,6 +1,6 @@
 # This is a legacy template to support OSes builds that are
 # including Elemental < v3.1. For those, rke2-selinux package and
-# SE Linux management in Elemental are not well aligned and
+# SELinux management in Elemental are not well aligned and
 # require a manual rke2 modules installation at boot time.
 
 [Unit]
@@ -15,7 +15,7 @@ Restart=on-failure
 RestartSec=60
 EnvironmentFile=-{{ .RuntimeEnvPath }}
 
-# Install SE Linux modules hack
+# Install SELinux modules hack
 ExecStartPre=/bin/sh -c "semodule -i /usr/share/selinux/packages/rke2.pp"
 
 ExecStart=/bin/bash "{{ .ConfigDeployScript }}"
