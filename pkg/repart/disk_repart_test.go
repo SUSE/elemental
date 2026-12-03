@@ -149,16 +149,16 @@ var _ = Describe("Systemd-repart tests", Label("systemd-repart"), func() {
 		Expect(repart.CreateDiskImage(s, diskImg, 1024, parts)).To(Succeed())
 		Expect(runner.CmdsMatch([][]string{{
 			"systemd-repart", "--json=pretty", "--definitions=/tmp/elemental-repart.d",
-			"--dry-run=no", "--empty=create", "--size=1024M", "/temp/dir/image.raw",
-		}}))
+			"--dry-run=no", "--empty=create", "--size=1024M", "--sector-size=512", "/temp/dir/image.raw",
+		}})).To(Succeed())
 		runner.ClearCmds()
 
 		// Disk size set to auto if size is set to 0
 		Expect(repart.CreateDiskImage(s, diskImg, 0, parts)).To(Succeed())
 		Expect(runner.CmdsMatch([][]string{{
 			"systemd-repart", "--json=pretty", "--definitions=/tmp/elemental-repart.d",
-			"--dry-run=no", "--empty=create", "--size=auto", "/temp/dir/image.raw",
-		}}))
+			"--dry-run=no", "--empty=create", "--size=auto", "--sector-size=512", "/temp/dir/image.raw",
+		}})).To(Succeed())
 	})
 
 	It("reparts a disk with force flag and feeds partition UUIDs", func() {
