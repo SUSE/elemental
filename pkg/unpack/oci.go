@@ -58,6 +58,8 @@ type OCI struct {
 	ctrdSock   string
 	ctrd       containerd.Interface
 	cache      *cache.Cache
+	// noSameOwner extracts files as owned by the current user.
+	noSameOwner bool
 }
 
 type OCIOpt func(*OCI)
@@ -89,6 +91,16 @@ func WithContainerd(ctrd containerd.Interface) OCIOpt {
 func WithCacheOCI(c *cache.Cache) OCIOpt {
 	return func(o *OCI) {
 		o.cache = c
+	}
+}
+
+// WithNoSameOwnerOCI keeps the unpacked files owned by the current user instead of the owners
+// recorded in the image, so unprivileged users can unpack images whose files they only read.
+// Never use it for a file system that is booted or packed into an image. It does not apply
+// when unpacking through a local containerd instance.
+func WithNoSameOwnerOCI(noSameOwner bool) OCIOpt {
+	return func(o *OCI) {
+		o.noSameOwner = noSameOwner
 	}
 }
 
@@ -209,7 +221,12 @@ func (o OCI) unpack(ctx context.Context, destination string, excludes ...string)
 
 	r := progressbar.NewReader(reader, bar)
 
-	_, err = containerd.Apply(ctx, destination, &r, excludesFilter(destination, excludes...))
+	var applyOpts []containerd.ApplyOpt
+	if o.noSameOwner {
+		applyOpts = append(applyOpts, containerd.WithNoSameOwner())
+	}
+
+	_, err = containerd.Apply(ctx, destination, &r, excludesFilter(destination, excludes...), applyOpts...)
 
 	return digest.String(), err
 }
