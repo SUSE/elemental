@@ -41,7 +41,13 @@ type ociUnpacker struct {
 }
 
 func (o *ociUnpacker) Unpack(ctx context.Context, uri, dest string, local bool) (digest string, err error) {
-	unpacker := unpack.NewOCIUnpacker(o.system, uri, unpack.WithLocalOCI(local), unpack.WithCacheOCI(o.cache))
+	// Files are only copied out of the image, so their owners do not matter. Not
+	// preserving them lets unprivileged users extract files, e.g. a release manifest.
+	unpacker := unpack.NewOCIUnpacker(o.system, uri,
+		unpack.WithLocalOCI(local),
+		unpack.WithCacheOCI(o.cache),
+		unpack.WithNoSameOwnerOCI(true),
+	)
 	return unpacker.Unpack(ctx, dest)
 }
 
