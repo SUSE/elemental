@@ -42,10 +42,10 @@ const (
 	debugLines          = 10
 )
 
-// SystemRelabel applies the SE Linux labels based on the targeted policy found within the given
+// SystemRelabel applies the SELinux labels based on the targeted policy found within the given
 // root path. It force applies the labels under the given root except for the given shared RW paths.
 // This is to prevent runtime changes during the upgrades as RW paths are potentially in use for current
-// processes. For snapshotted RW paths it applies SE Linux labels without force flag as it might include
+// processes. For snapshotted RW paths it applies SELinux labels without force flag as it might include
 // customized content merged with stock OS content.
 // If at least one shared RW path is provided it also sets the .autorelabel file to trigger
 // relabelling at boot and relabel the excluded paths.
@@ -85,12 +85,12 @@ func SystemRelabel(ctx context.Context, s *sys.System, rootDir string, snapshott
 		}
 		args = append(args, contextFile, rootDir)
 
-		s.Logger().Info("Applying SE Linux labels to the read-only root tree, forced relabelling")
+		s.Logger().Info("Applying SELinux labels to the read-only root tree, forced relabelling")
 		err = s.Runner().RunContextParseOutput(ctx, stdHander(stdOut), stdHander(stdErr), "setfiles", slices.Concat(baseArgs, args)...)
 		logOutput(s, stdOut, stdErr)
 
 		if len(snapshotted) > 0 {
-			s.Logger().Info("Applying SE Linux labels to snapshotted RW volumes")
+			s.Logger().Info("Applying SELinux labels to snapshotted RW volumes")
 			for _, path := range snapshotted {
 				stdOut = ring.New(debugLines)
 				stdErr = ring.New(debugLines)
@@ -102,11 +102,11 @@ func SystemRelabel(ctx context.Context, s *sys.System, rootDir string, snapshott
 		return err
 	}
 
-	s.Logger().Warn("Not relabelling SE Linux, no context found")
+	s.Logger().Warn("Not relabelling SELinux, no context found")
 	return nil
 }
 
-// ChrootedSystemRelabel applies the SE Linux labels based on the targeted policy found within the given
+// ChrootedSystemRelabel applies the SELinux labels based on the targeted policy found within the given
 // root path. Runs the same logic as RelabelSystem method but running inside a chroot environment.
 func ChrootedSystemRelabel(ctx context.Context, s *sys.System, rootDir string, snapshotted []string, shared []string) error {
 	callback := func() error { return SystemRelabel(ctx, s, "/", snapshotted, shared) }
@@ -126,7 +126,7 @@ func RefreshPolicy(ctx context.Context, s *sys.System, policyType string) error 
 	stdOut := ring.New(debugLines)
 	stdErr := ring.New(debugLines)
 
-	s.Logger().Info("Refreshing SE Linux policy from store '%s'", policyType)
+	s.Logger().Info("Refreshing SELinux policy from store '%s'", policyType)
 	err := s.Runner().RunContextParseOutput(ctx, stdHander(stdOut), stdHander(stdErr), cmd, args...)
 	logOutput(s, stdOut, stdErr)
 
@@ -146,14 +146,14 @@ func ChrootedRefreshPolicy(ctx context.Context, s *sys.System, rootDir, policyTy
 		// Do not refresh when the store is under /var, as it still holds old base modules and
 		// rebuilding it would compile them into the new snapshot.
 		if storeRoot == defaultStoreRoot {
-			s.Logger().Info("SE Linux policy store is in the default %q, skipping policy refresh", storeRoot)
+			s.Logger().Info("SELinux policy store is in the default %q, skipping policy refresh", storeRoot)
 			return nil
 		}
 
 		// Refresh only on active policy store entry.
 		store := filepath.Join(storeRoot, policyType, "active")
 		if exists, _ := vfs.Exists(s.FS(), store); !exists {
-			s.Logger().Info("No SE Linux policy store found at %q, skipping policy refresh", store)
+			s.Logger().Info("No SELinux policy store found at %q, skipping policy refresh", store)
 			return nil
 		}
 
@@ -220,5 +220,5 @@ func logOutput(s *sys.System, stdOut, stdErr *ring.Ring) {
 		}
 	})
 	output += "----------------------\n"
-	s.Logger().Debug("SE Linux command output: %s", output)
+	s.Logger().Debug("SELinux command output: %s", output)
 }
