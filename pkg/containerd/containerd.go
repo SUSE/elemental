@@ -60,9 +60,37 @@ func AddNamespace(ctx context.Context, namespace string) context.Context {
 	return namespaces.WithNamespace(ctx, namespace)
 }
 
-// Apply applies a tar stream to the destination folder, accepts a tar filter
-func Apply(ctx context.Context, destination string, r io.Reader, filter func(h *tar.Header) (bool, error)) (int64, error) {
-	return archive.Apply(ctx, destination, r, archive.WithFilter(filter))
+// ApplyOpt changes how Apply writes the extracted files.
+type ApplyOpt func(*applyOptions)
+
+type applyOptions struct {
+	noSameOwner bool
+}
+
+// WithNoSameOwner keeps the extracted files owned by the current user instead of the owners
+// recorded in the archive, as 'tar --no-same-owner' does. This lets unprivileged users extract
+// files they only read, e.g. a release manifest. Never use it for a file system that is
+// booted or packed into an image: its ownership would be wrong.
+func WithNoSameOwner() ApplyOpt {
+	return func(o *applyOptions) {
+		o.noSameOwner = true
+	}
+}
+
+// Apply applies a tar stream to the destination folder, accepts a tar filter.
+// File ownership is preserved unless WithNoSameOwner is given.
+func Apply(ctx context.Context, destination string, r io.Reader, filter func(h *tar.Header) (bool, error), opts ...ApplyOpt) (int64, error) {
+	var o applyOptions
+	for _, opt := range opts {
+		opt(&o)
+	}
+
+	archiveOpts := []archive.ApplyOpt{archive.WithFilter(filter)}
+	if o.noSameOwner {
+		archiveOpts = append(archiveOpts, archive.WithNoSameOwner())
+	}
+
+	return archive.Apply(ctx, destination, r, archiveOpts...)
 }
 
 type Wrapper struct {
