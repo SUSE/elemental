@@ -123,11 +123,11 @@ var _ = Describe("InstallerMedia", Label("installermedia"), func() {
 
 		Expect(iso.Build(d)).To(Succeed())
 		Expect(runner.MatchMilestones([][]string{
-			{"mksquashfs", "/some/dir/build/elemental-installer/rootfs", "/some/dir/build/elemental-installer/iso/LiveOS/squashfs.img"},
-			{"mkfs.vfat", "-n", "EFI", "/some/dir/build/elemental-installer/efi.img"},
-			{"mcopy", "-s", "-i", "/some/dir/build/elemental-installer/efi.img", "/some/dir/build/elemental-installer/efi/EFI", "::"},
+			{"mksquashfs", "/some/dir/build/elemental-installer/osroot", "/some/dir/build/elemental-installer/liveroot/LiveOS/squashfs.img"},
+			{"mkfs.vfat", "-n", "EFI", "/some/dir/build/elemental-installer/esp.img"},
+			{"mcopy", "-s", "-i", "/some/dir/build/elemental-installer/esp.img", "/some/dir/build/elemental-installer/esp/EFI", "::"},
 			{"xorriso", "-volid", "LIVE", "-padding", "0", "-outdev", "/some/dir/build/installer.iso"},
-		}))
+		})).To(Succeed())
 	})
 	It("Creates a sparse qcow2 installation disk image", func() {
 		sideEffects["systemd-repart"] = func(args ...string) ([]byte, error) {
