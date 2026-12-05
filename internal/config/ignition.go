@@ -39,6 +39,10 @@ const (
 	updateLinkerCacheUnitName   = "update-linker-cache.service"
 	ignitionFileName            = "10-elemental.ign"
 	ignitionFromButaneFileName  = "90-butane.ign"
+
+	// ButaneVariant and ButaneVersion are the Butane spec of every generated configuration.
+	ButaneVariant = "fcos"
+	ButaneVersion = "1.6.0"
 )
 
 var (
@@ -63,19 +67,15 @@ var (
 // For legacy manifests (pre 3.1 releases) it writes the configuration as the user ignition file as part of the
 // ignition volume.
 func (m *Manager) configureSystem(ctx context.Context, conf *image.Configuration, output Output, manifest *resolver.ResolvedManifest, ext []api.SystemdExtension) error {
-	const (
-		butaneVariant = "fcos"
-		butaneVersion = "1.6.0"
-		initrdBaseVer = "3.1.0"
-	)
+	const initrdBaseVer = "3.1.0"
 	var (
 		butaneCfg butane.Config
 		cVer      semverutil.Version
 		err       error
 	)
 
-	butaneCfg.Variant = butaneVariant
-	butaneCfg.Version = butaneVersion
+	butaneCfg.Variant = ButaneVariant
+	butaneCfg.Version = ButaneVersion
 
 	k8sEnabled := conf.IsKubernetesEnabled()
 
@@ -98,17 +98,8 @@ func (m *Manager) configureSystem(ctx context.Context, conf *image.Configuration
 		}
 	}
 
-	if len(ext) > 0 {
-		data, err := extensions.Serialize(ext)
-		if err != nil {
-			return fmt.Errorf("serializing extensions: %w", err)
-		}
-
-		butaneCfg.AddFileInline(extensions.File, &data, 0o644)
-
-		butaneCfg.AddSystemdUnit(ensureSysextUnitName, ensureSysextUnit, true)
-		butaneCfg.AddSystemdUnit(reloadKernelModulesUnitName, reloadKernelModulesUnit, true)
-		butaneCfg.AddSystemdUnit(updateLinkerCacheUnitName, updateLinkerCacheUnit, true)
+	if err = appendExtensions(&butaneCfg, ext); err != nil {
+		return err
 	}
 
 	// on legacy manifests (pre v3.1) embedding ignition configuration as part of the initrd
@@ -126,6 +117,27 @@ func (m *Manager) configureSystem(ctx context.Context, conf *image.Configuration
 	}
 
 	return m.writeBaseIgnitionConfig(output, butaneCfg, conf.ButaneConfig)
+}
+
+// appendExtensions adds the systemd extensions list and the units that activate them.
+// The extension images themselves are part of the OS image, not of the configuration.
+func appendExtensions(butaneCfg *butane.Config, ext []api.SystemdExtension) error {
+	if len(ext) == 0 {
+		return nil
+	}
+
+	data, err := extensions.Serialize(ext)
+	if err != nil {
+		return fmt.Errorf("serializing extensions: %w", err)
+	}
+
+	butaneCfg.AddFileInline(extensions.File, &data, 0o644)
+
+	butaneCfg.AddSystemdUnit(ensureSysextUnitName, ensureSysextUnit, true)
+	butaneCfg.AddSystemdUnit(reloadKernelModulesUnitName, reloadKernelModulesUnit, true)
+	butaneCfg.AddSystemdUnit(updateLinkerCacheUnitName, updateLinkerCacheUnit, true)
+
+	return nil
 }
 
 // writeUserIgnitionConfig writes the generated Ignition configuration including the user provided butane configuration

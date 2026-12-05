@@ -35,6 +35,7 @@ func main() {
 		cmd.Setup,
 		cmd.Teardown,
 		cmd.NewCustomizeCommand(appName, action.Customize),
+		cmd.NewRenderCommand(appName, action.Render),
 		cmd.NewInitCommand(appName, action.Init),
 		cmd.NewVersionCommand(appName),
 		cmd.NewReleaseInfoCommand(appName, action.ReleaseInfo),
