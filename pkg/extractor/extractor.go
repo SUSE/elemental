@@ -19,6 +19,7 @@ package extractor
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -35,6 +36,15 @@ type OCIUnpacker interface {
 	Unpack(ctx context.Context, uri, dest string, local bool) (digest string, err error)
 }
 
+// OCIFileUnpacker is an OCIUnpacker that can also write the content of the first file matching
+// the patterns straight to dest, resolving links within the image, without unpacking anything
+// else. It returns the digest of the image and the path in the image of the file, or an error
+// wrapping errors.ErrUnsupported if it cannot do it for this image. The extractor tries that
+// first: it needs no privilege and writes nothing but dest.
+type OCIFileUnpacker interface {
+	ExtractFile(ctx context.Context, uri string, local bool, patterns []string, dest string) (digest, file string, err error)
+}
+
 type ociUnpacker struct {
 	system *sys.System
 	cache  *cache.Cache
@@ -43,6 +53,11 @@ type ociUnpacker struct {
 func (o *ociUnpacker) Unpack(ctx context.Context, uri, dest string, local bool) (digest string, err error) {
 	unpacker := unpack.NewOCIUnpacker(o.system, uri, unpack.WithLocalOCI(local), unpack.WithCacheOCI(o.cache))
 	return unpacker.Unpack(ctx, dest)
+}
+
+func (o *ociUnpacker) ExtractFile(ctx context.Context, uri string, local bool, patterns []string, dest string) (digest, file string, err error) {
+	unpacker := unpack.NewOCIUnpacker(o.system, uri, unpack.WithLocalOCI(local), unpack.WithCacheOCI(o.cache))
+	return unpacker.ExtractFile(ctx, patterns, dest)
 }
 
 type OCIFileExtractor struct {
@@ -137,6 +152,58 @@ func New(s *sys.System, searchPaths []string, opts ...OCIFileExtractorOpts) (*OC
 // and its path will be returned, or an error if the file was not found.
 // The underlying OCI image is not retained.
 func (o *OCIFileExtractor) ExtractFrom(uri string) (path string, err error) {
+	if fu, ok := o.unpacker.(OCIFileUnpacker); ok {
+		path, err = o.extractFile(fu, uri)
+		if !errors.Is(err, errors.ErrUnsupported) {
+			return path, err
+		}
+	}
+	return o.unpackAndExtract(uri)
+}
+
+// extractFile has the unpacker write the file to a temporary file in the store, then moves it to
+// its place: nothing else of the image is written.
+func (o *OCIFileExtractor) extractFile(fu OCIFileUnpacker, uri string) (path string, err error) {
+	fs := o.system.FS()
+
+	tmp, err := vfs.TempFile(fs, o.store, ".extracting-")
+	if err != nil {
+		return "", fmt.Errorf("creating temporary file in store: %w", err)
+	}
+	// The name of the file is its raw path on the host: keep only its base.
+	tmpPath := filepath.Join(o.store, filepath.Base(tmp.Name()))
+	_ = tmp.Close()
+	defer func() {
+		if err != nil {
+			_ = fs.Remove(tmpPath)
+		}
+	}()
+
+	digest, fileInOCI, err := fu.ExtractFile(o.ctx, uri, o.local, o.searchPaths, tmpPath)
+	if err != nil {
+		return "", fmt.Errorf("extracting file from oci image: %w", err)
+	}
+
+	fileStorePath, err := o.generateFileStorePath(digest)
+	if err != nil {
+		return "", fmt.Errorf("generating file store based on digest: %w", err)
+	}
+
+	if err := vfs.MkdirAll(fs, fileStorePath, 0700); err != nil {
+		return "", fmt.Errorf("creating file store directory '%s': %w", fileStorePath, err)
+	}
+
+	fileInStore := filepath.Join(fileStorePath, filepath.Base(fileInOCI))
+	if err := fs.Rename(tmpPath, fileInStore); err != nil {
+		return "", fmt.Errorf("moving file to store: %w", err)
+	}
+
+	return fileInStore, nil
+}
+
+// unpackAndExtract unpacks the whole image, owners included, and copies the file from it. It is
+// for unpackers that cannot extract a single file.
+func (o *OCIFileExtractor) unpackAndExtract(uri string) (path string, err error) {
 	fs := o.system.FS()
 
 	unpackDir, err := vfs.TempDir(fs, "", "unpacked-oci-")
