@@ -243,7 +243,7 @@ func fetchImage(ctx context.Context, ref name.Reference, platform containerregis
 		if transport.TLSClientConfig == nil {
 			transport.TLSClientConfig = &tls.Config{}
 		}
-		transport.TLSClientConfig.InsecureSkipVerify = true
+		transport.TLSClientConfig.InsecureSkipVerify = true //nolint:gosec // G402: TLS verification is explicitly disabled by the user
 	}
 
 	return remote.Image(ref,
