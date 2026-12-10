@@ -88,7 +88,7 @@ func NewCRD(name, namespace, chart, version, valuesContent string, repository st
 		// The repository is in fact an OCI registry.
 		// Use the full path for the chart identifier and drop the "repository" value.
 		// The latter is only valid for HTTP(s) repositories.
-		chart, err = url.JoinPath(repository, chartName)
+		chart, err = url.JoinPath(repository, url.PathEscape(chartName))
 		if err != nil {
 			return nil, fmt.Errorf("invalid path for chart %s: %w", chartName, err)
 		}
