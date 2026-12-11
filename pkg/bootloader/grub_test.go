@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -152,6 +153,98 @@ var _ = Describe("Grub tests", Label("bootloader", "grub"), func() {
 		Expect(vfs.Exists(tfs, "/target/dir/boot/grubenv")).To(BeTrue())
 		Expect(vfs.Exists(tfs, "/target/dir/boot/loader/entries/active")).To(BeTrue())
 		Expect(vfs.Exists(tfs, "/target/dir/boot/loader/entries/recovery")).To(BeFalse())
+	})
+	It("Installs a kernel without hmac if FIPS is not enabled", func() {
+		Expect(tfs.Remove("/target/dir/usr/lib/modules/6.14.4-1-default/.vmlinuz.hmac")).To(Succeed())
+
+		Expect(grub.Install(i)).To(Succeed())
+
+		Expect(vfs.Exists(tfs, "/target/dir/boot/opensuse-tumbleweed/6.14.4-1-default/vmlinuz")).To(BeTrue())
+		Expect(vfs.Exists(tfs, "/target/dir/boot/opensuse-tumbleweed/6.14.4-1-default/.vmlinuz.hmac")).To(BeFalse())
+		Expect(vfs.Exists(tfs, "/target/dir/boot/opensuse-tumbleweed/6.14.4-1-default/initrd")).To(BeTrue())
+	})
+	DescribeTable("Fails to install a kernel without hmac if FIPS is enabled",
+		func(cmdline, recCmdline string) {
+			Expect(tfs.Remove("/target/dir/usr/lib/modules/6.14.4-1-default/.vmlinuz.hmac")).To(Succeed())
+			i.KernelCmdline = cmdline
+			i.RecKernelCmdline = recCmdline
+
+			err := grub.Install(i)
+			Expect(err).To(MatchError(ContainSubstring("installing kernel+initrd: finding kernel hmac")))
+		},
+		Entry("in the kernel command line", "console=ttyS0 fips=1 boot=LABEL=EFI", ""),
+		Entry("in the recovery kernel command line", "console=ttyS0", "console=ttyS0 fips=1"),
+	)
+	It("Fails to install a live kernel without hmac if FIPS is enabled", func() {
+		Expect(tfs.Remove("/target/dir/usr/lib/modules/6.14.4-1-default/.vmlinuz.hmac")).To(Succeed())
+		i.Target = "/iso/dir"
+		i.KernelCmdline = "fips=1"
+
+		err := grub.InstallLive(i)
+		Expect(err).To(MatchError(ContainSubstring("installing kernel+initrd: finding kernel hmac")))
+	})
+	It("Mirrors the kernel device trees to the ESP", func() {
+		dtbDir := "/target/dir/usr/lib/modules/6.14.4-1-default/dtb"
+		Expect(vfs.MkdirAll(tfs, filepath.Join(dtbDir, "starfive"), vfs.DirPerm)).To(Succeed())
+		Expect(tfs.WriteFile(filepath.Join(dtbDir, "starfive", "jh7110-starfive-visionfive-2-v1.3b.dtb"), []byte("dtb"), vfs.FilePerm)).To(Succeed())
+
+		Expect(grub.Install(i)).To(Succeed())
+
+		src, err := tfs.RawPath(dtbDir)
+		Expect(err).NotTo(HaveOccurred())
+		target, err := tfs.RawPath("/target/dir/boot/dtb")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(runner.IncludesCmds([][]string{{
+			"rsync", "--archive", "--recursive", "--no-links", "--delete", src + "/", target + "/",
+		}})).To(Succeed())
+		Expect(vfs.IsDir(tfs, "/target/dir/boot/dtb")).To(BeTrue())
+	})
+	It("Mirrors the kernel device trees to the LiveOS image", func() {
+		dtbDir := "/target/dir/usr/lib/modules/6.14.4-1-default/dtb"
+		Expect(vfs.MkdirAll(tfs, dtbDir, vfs.DirPerm)).To(Succeed())
+		i.Target = "/iso/dir"
+
+		Expect(grub.InstallLive(i)).To(Succeed())
+
+		src, err := tfs.RawPath(dtbDir)
+		Expect(err).NotTo(HaveOccurred())
+		target, err := tfs.RawPath("/iso/dir/dtb")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(runner.IncludesCmds([][]string{{
+			"rsync", "--archive", "--recursive", "--no-links", "--delete", src + "/", target + "/",
+		}})).To(Succeed())
+	})
+	It("Leaves the ESP device trees untouched if the kernel ships none", func() {
+		Expect(grub.Install(i)).To(Succeed())
+
+		target, err := tfs.RawPath("/target/dir/boot/dtb")
+		Expect(err).NotTo(HaveOccurred())
+		for _, cmd := range runner.GetCmds() {
+			Expect(cmd).NotTo(ContainElement(target + "/"))
+		}
+		Expect(vfs.Exists(tfs, "/target/dir/boot/dtb")).To(BeFalse())
+	})
+	It("Fails if the device trees can't be synced to the ESP", func() {
+		dtbDir := "/target/dir/usr/lib/modules/6.14.4-1-default/dtb"
+		Expect(vfs.MkdirAll(tfs, dtbDir, vfs.DirPerm)).To(Succeed())
+		src, err := tfs.RawPath(dtbDir)
+		Expect(err).NotTo(HaveOccurred())
+
+		runner.SideEffect = func(command string, args ...string) ([]byte, error) {
+			switch filepath.Base(command) {
+			case "rsync":
+				if slices.Contains(args, src+"/") {
+					return nil, fmt.Errorf("rsync failed")
+				}
+				return nil, nil
+			case "grub2-editenv":
+				return nil, nil
+			}
+			return nil, fmt.Errorf("command '%s', %w", command, errors.ErrUnsupported)
+		}
+
+		err = grub.Install(i)
+		Expect(err).To(MatchError(ContainSubstring("installing device trees: syncing device trees")))
 	})
 	It("Installs grub for LiveOS image", func() {
 		i.Target = "/iso/dir"

@@ -683,7 +683,23 @@ func (i Media) prepareEFI(isoDir, efiDir string) error {
 		i.s, rsync.WithFlags("--archive", "--recursive", "--no-links"),
 		rsync.WithContext(i.ctx),
 	)
-	return r.SyncData(filepath.Join(isoDir, "EFI"), filepath.Join(efiDir, "EFI"))
+	err = r.SyncData(filepath.Join(isoDir, "EFI"), filepath.Join(efiDir, "EFI"))
+	if err != nil {
+		return err
+	}
+
+	// U-Boot looks for the device tree on the ESP
+	dtbDir := filepath.Join(isoDir, bootloader.DeviceTreesDir)
+	if ok, _ := vfs.IsDir(i.s.FS(), dtbDir, true); !ok {
+		return nil
+	}
+
+	target := filepath.Join(efiDir, bootloader.DeviceTreesDir)
+	err = vfs.MkdirAll(i.s.FS(), target, vfs.DirPerm)
+	if err != nil {
+		return fmt.Errorf("failed creating device trees directory: %w", err)
+	}
+	return r.SyncData(dtbDir, target)
 }
 
 // addInstallationAssets adds to the ISO directory three the configuration and files required for
@@ -849,16 +865,24 @@ func (i Media) customizeDisk(tempDir string, d *deployment.Deployment, mappedFil
 		}
 	}
 
+	espFiles := []string{fmt.Sprintf("%s/boot:/boot", isoDir), fmt.Sprintf("%s/EFI:/EFI", isoDir)}
+	recExcludes := []string{filepath.Join(isoDir, "boot"), filepath.Join(isoDir, "EFI")}
+
+	// U-Boot looks for the device tree on the ESP
+	dtbDir := filepath.Join(isoDir, bootloader.DeviceTreesDir)
+	if ok, _ := vfs.IsDir(i.s.FS(), dtbDir, true); ok {
+		espFiles = append(espFiles, fmt.Sprintf("%s:/%s", dtbDir, bootloader.DeviceTreesDir))
+		recExcludes = append(recExcludes, dtbDir)
+	}
+
 	parts := []repart.Partition{
 		{
 			Partition: esp,
-			CopyFiles: []string{
-				fmt.Sprintf("%s/boot:/boot", isoDir), fmt.Sprintf("%s/EFI:/EFI", isoDir),
-			},
+			CopyFiles: espFiles,
 		}, {
 			Partition: recovery,
 			CopyFiles: []string{fmt.Sprintf("%s:/", isoDir)},
-			Excludes:  []string{filepath.Join(isoDir, "boot"), filepath.Join(isoDir, "EFI")},
+			Excludes:  recExcludes,
 		},
 	}
 	return i.createDiskImage(tempDir, i.rawDiskSize, parts)
