@@ -38,6 +38,8 @@ You can adjust any further configuration as necessary for your environment. For 
 
 An example of a configuration directory for AWS can be found [here](../examples/elemental/customize/aws/).
 
+> **NOTE:** Instead of building an image per cluster, you can build one image with Kubernetes and the systemd extensions enabled, and deliver the rest of the configuration at boot. `elemental3 render` generates that configuration, including the per-node runtime configuration described below, as Ignition files. See [Rendering Configuration as Ignition](configuration-rendering.md).
+
 ## Spinning the Elemental Machines
 
 > **NOTE:** This section assumes you have uploaded your customized image to the desired cloud provider and created the necessary resources so that a machine can be spun from that image.

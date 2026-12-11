@@ -56,6 +56,7 @@ In practice, `elemental3ctl` runs on target systems and manages their lifecycle 
 ## Documentation
 * [Using Elemental for the first time](cookbook-first-time-use.md) - First use guide for the Elemental 3 project
 * [Image Customization](image-customization.md) - for users and/or consumers interested in customizing images that are based on a specific release.
+* [Rendering Configuration as Ignition](configuration-rendering.md) - for users and/or consumers interested in delivering the configuration at boot, e.g. as cloud user data, instead of building it into an image.
 * [Air-gapped Deployments](airgapped-deployments.md) - for users and/or consumers interested in building images that deploy Kubernetes clusters without network access.
 * [Deploying Elemental on the Cloud](cloud-enablement.md) - for users and/or consumers interested in the generic requirements to deploy Elemental nodes on a cloud provider.
   * [Deploying Elemental on Harvester](cloud-enablement-harvester.md) - Harvester-specific details on top of the generic cloud enablement guide.
