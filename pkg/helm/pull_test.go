@@ -20,7 +20,9 @@ package helm
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
+	"slices"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -43,9 +45,16 @@ var _ = Describe("Pulling charts", func() {
 	var cleanup func()
 	var puller *Puller
 	var opts PullOptions
+	var repositoryConfig string
 
 	pulledFiles := func(files ...string) {
-		runner.SideEffect = func(_ string, _ ...string) ([]byte, error) {
+		runner.SideEffect = func(_ string, args ...string) ([]byte, error) {
+			if args[0] == "repo" {
+				data, err := os.ReadFile(args[slices.Index(args, "--repository-config")+1])
+				repositoryConfig = string(data)
+				return []byte{}, err
+			}
+
 			for _, f := range files {
 				if err := fs.WriteFile(filepath.Join(destDir, f), []byte{}, vfs.FilePerm); err != nil {
 					return nil, err
@@ -106,9 +115,75 @@ var _ = Describe("Pulling charts", func() {
 	})
 
 	It("Fails if helm pull fails", func() {
-		runner.ReturnError = fmt.Errorf("pull failed")
+		runner.SideEffect = func(_ string, args ...string) ([]byte, error) {
+			if args[0] == "pull" {
+				return []byte{}, fmt.Errorf("pull failed")
+			}
+			return []byte{}, nil
+		}
 
 		_, err := puller.Pull(context.Background(), opts, destDir)
 		Expect(err).To(MatchError(ContainSubstring("pulling chart chart version 1.0.0: pull failed")))
+	})
+
+	It("Fails if the repository index cannot be updated", func() {
+		runner.ReturnError = fmt.Errorf("update failed")
+
+		_, err := puller.Pull(context.Background(), opts, destDir)
+		Expect(err).To(MatchError(ContainSubstring("updating repository https://charts.example.com index: update failed")))
+	})
+
+	Describe("Repositories", func() {
+		var rawDestDir string
+
+		BeforeEach(func() {
+			var err error
+			rawDestDir, err = fs.RawPath(destDir)
+			Expect(err).ToNot(HaveOccurred())
+
+			repositoryConfig = ""
+			pulledFiles(chartArchive)
+		})
+
+		It("Pulls from a configured repository instead of passing it via --repo", func() {
+			_, err := puller.Pull(context.Background(), opts, destDir)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(runner.CmdsMatch([][]string{
+				{"helm", "repo", "update", "chart-repo", "--repository-config"},
+				{"helm", "pull", "--version", "1.0.0", "--destination", rawDestDir, "chart-repo/chart", "--repository-config"},
+			})).To(Succeed())
+			Expect(repositoryConfig).To(ContainSubstring("url: https://charts.example.com"))
+			Expect(repositoryConfig).ToNot(ContainSubstring("username"))
+		})
+
+		It("Configures the repository credentials", func() {
+			opts.Username, opts.Password = "user", "pass"
+
+			_, err := puller.Pull(context.Background(), opts, destDir)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(repositoryConfig).To(ContainSubstring("username: user"))
+			Expect(repositoryConfig).To(ContainSubstring("password: pass"))
+		})
+
+		It("Pulls from an OCI registry", func() {
+			opts.Repository = "oci://registry.example.com/charts/"
+
+			_, err := puller.Pull(context.Background(), opts, destDir)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(runner.CmdsMatch([][]string{
+				{"helm", "pull", "--version", "1.0.0", "--destination", rawDestDir, "oci://registry.example.com/charts/chart"},
+			})).To(Succeed())
+		})
+
+		It("Pulls from an OCI registry with credentials", func() {
+			opts.Repository = "oci://registry.example.com/charts"
+			opts.Username, opts.Password = "user", "pass"
+
+			_, err := puller.Pull(context.Background(), opts, destDir)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(runner.CmdsMatch([][]string{
+				{"helm", "pull", "--version", "1.0.0", "--destination", rawDestDir, "oci://registry.example.com/charts/chart", "--registry-config"},
+			})).To(Succeed())
+		})
 	})
 })
