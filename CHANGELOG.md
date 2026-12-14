@@ -1,5 +1,34 @@
 # Changelog
 
+## v3.1.1
+
+Changes since `v3.1.0`, released from the `release-3.1` branch.
+
+### Fixes
+
+- Fixed OS upgrades failing immediately with `snapshot "extraction-view-..." already exists` after an earlier upgrade was interrupted, e.g. by a power loss. Each OCI unpack from containerd now uses its own snapshot view, and errors creating its lease are reported instead of ignored ([#678](https://github.com/SUSE/elemental/pull/678)).
+- Fixed `elemental3ctl upgrade` aborting with `invalid number of fields for fstab line` when `/etc/fstab` contains comment or blank lines. Such lines are now preserved ([#680](https://github.com/SUSE/elemental/pull/680)).
+- Fixed pulling Helm charts from repositories whose index references OCI artifacts, such as `https://charts.rancher.io`. Chart versions with build metadata, e.g. `110.0.4+up2.11.4`, failed with a version mismatch, and pulled archives named after a digest were not found ([#694](https://github.com/SUSE/elemental/pull/694)).
+- Fixed extracting files, such as the release manifest, from OCI images as an unprivileged user failing with `lchown: operation not permitted` ([#684](https://github.com/SUSE/elemental/pull/684)).
+- Corrected the spelling of SELinux in log and error messages ([#686](https://github.com/SUSE/elemental/pull/686)).
+
+### Security
+
+- `elemental3 customize` no longer prints the generated cluster token to the build log. The token is still written to the server configuration in the image ([#679](https://github.com/SUSE/elemental/pull/679)).
+- Helm chart names are now escaped when joined onto OCI repository URLs ([#692](https://github.com/SUSE/elemental/pull/692)).
+- Updated Go to 1.27.5, including for building the container image, to address CVE-2026-94448, CVE-2026-97030, CVE-2026-78659, CVE-2026-56857, CVE-2026-56866, CVE-2026-97031, CVE-2026-94440, CVE-2026-78667, CVE-2026-78660, CVE-2026-78669, CVE-2026-78663, CVE-2026-94439, CVE-2026-97032, CVE-2026-111943, CVE-2026-97054, CVE-2026-97048, CVE-2026-97049, CVE-2026-97053, CVE-2026-97044, and CVE-2026-97047 ([#697](https://github.com/SUSE/elemental/pull/697)).
+- Updated `golang.org/x/net` to v0.64.0 to address CVE-2026-97044 and CVE-2026-97047 ([#697](https://github.com/SUSE/elemental/pull/697)).
+
+### Dependencies
+
+- Updated `github.com/containerd/containerd/v2` to v2.4.3, `github.com/urfave/cli/v3` to v3.15.0, `golang.org/x/crypto` to v0.61.0, and `k8s.io/mount-utils` to v0.37.4, along with indirect dependencies including `google.golang.org/grpc` v1.85.0 ([#689](https://github.com/SUSE/elemental/pull/689), [#699](https://github.com/SUSE/elemental/pull/699), [#690](https://github.com/SUSE/elemental/pull/690), [#701](https://github.com/SUSE/elemental/pull/701), [#681](https://github.com/SUSE/elemental/pull/681), [#702](https://github.com/SUSE/elemental/pull/702)).
+
+### Testing And CI
+
+- Addressed gosec findings reported by golangci-lint 2.16.0 ([#692](https://github.com/SUSE/elemental/pull/692)).
+- Updated `actions/setup-go` to v7.1.0 ([#674](https://github.com/SUSE/elemental/pull/674)).
+- Updated `github.com/onsi/ginkgo/v2` to v2.36.0 ([#688](https://github.com/SUSE/elemental/pull/688), [#700](https://github.com/SUSE/elemental/pull/700)).
+
 ## v3.1.0
 
 Changes since `v3.0.0`. This includes the changes from the `v3.1.0-alpha.20260901` and `v3.1.0-alpha.20261117` pre-releases. Fixes that were also backported to the `release-3.0` branch are marked with the 3.0.x release that first shipped them.
