@@ -97,12 +97,33 @@ func (p *Puller) Pull(ctx context.Context, opts PullOptions, destDir string) (ar
 		return "", fmt.Errorf("pulling chart %s version %s: %w: %s", opts.Chart, opts.Version, err, strings.TrimSpace(string(out)))
 	}
 
-	archive, err = vfs.FindFile(fs, destDir, fmt.Sprintf("%s-*.tgz", opts.Chart))
-	if err != nil {
+	if archive, err = findChartArchive(fs, destDir); err != nil {
 		return "", fmt.Errorf("locating pulled chart %s archive: %w", opts.Chart, err)
 	}
 
 	return archive, nil
+}
+
+// findChartArchive returns the path to the single chart archive in the given directory.
+// The archive name is not fixed, so it is matched by extension only.
+func findChartArchive(fs vfs.FS, dir string) (string, error) {
+	entries, err := fs.ReadDir(dir)
+	if err != nil {
+		return "", fmt.Errorf("reading directory: %w", err)
+	}
+
+	var archives []string
+	for _, entry := range entries {
+		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".tgz") {
+			archives = append(archives, filepath.Join(dir, entry.Name()))
+		}
+	}
+
+	if len(archives) != 1 {
+		return "", fmt.Errorf("expected exactly one archive in %s, found %d", dir, len(archives))
+	}
+
+	return archives[0], nil
 }
 
 func (p *Puller) authenticate(ctx context.Context, opts PullOptions, authDir string) ([]string, error) {
