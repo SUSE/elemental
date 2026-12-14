@@ -1,5 +1,88 @@
 # Changelog
 
+## v3.0.5
+
+Changes since `v3.0.4`, released from the `release-3.0` branch.
+
+### Fixes
+
+- Fixed OS upgrades failing immediately with `snapshot "extraction-view-..." already exists` after an earlier upgrade was interrupted, e.g. by a power loss. Each OCI unpack from containerd now uses its own snapshot view, and errors creating its lease are reported instead of ignored ([#678](https://github.com/SUSE/elemental/pull/678)).
+- Fixed `elemental3ctl upgrade` aborting with `invalid number of fields for fstab line` when `/etc/fstab` contains comment or blank lines. Such lines are now preserved ([#680](https://github.com/SUSE/elemental/pull/680)).
+- Fixed `--verify=false` not disabling TLS certificate verification when pulling remote OCI images ([#583](https://github.com/SUSE/elemental/pull/583)).
+- Fixed systemd-repart `EBUSY` failures in containers on all architectures by creating loop device nodes whenever running in a container ([#654](https://github.com/SUSE/elemental/pull/654)).
+
+### Security
+
+- Helm chart names are now escaped when joined onto OCI repository URLs ([#692](https://github.com/SUSE/elemental/pull/692)).
+- Updated `golang.org/x/crypto` to v0.58.0, `golang.org/x/sys` to v0.49.0, and indirect dependencies, including `golang.org/x/net` v0.62.0, to address CVE-2026-78661, CVE-2026-97045, and CVE-2026-63209 ([#645](https://github.com/SUSE/elemental/pull/645)).
+- Updated Go to 1.26.12 to address CVE-2026-94448, CVE-2026-97030, CVE-2026-78659, CVE-2026-56857, CVE-2026-56866, CVE-2026-97031, CVE-2026-94440, CVE-2026-78667, CVE-2026-78660, CVE-2026-78669, CVE-2026-78663, CVE-2026-94439, CVE-2026-97032, CVE-2026-111943, CVE-2026-97054, CVE-2026-97048, CVE-2026-97049, CVE-2026-97053, CVE-2026-97044, and CVE-2026-97047.
+- Updated `github.com/containerd/containerd/v2` to v2.3.8, `github.com/klauspost/compress` to v1.20.2, `go.opentelemetry.io/otel` to v1.47.0, and `golang.org/x/net` to v0.64.0 to address CVE-2026-95839, CVE-2026-116591, CVE-2026-128086, CVE-2026-128085, CVE-2026-97044, and CVE-2026-97047.
+
+### Testing And CI
+
+- Fixed the integration tests for the `release-3.0` branch and updated GitHub Actions ([#648](https://github.com/SUSE/elemental/pull/648)).
+- Addressed gosec findings reported by golangci-lint 2.16.0 ([#692](https://github.com/SUSE/elemental/pull/692)).
+- Updated `actions/setup-go` to v7.1.0 ([#674](https://github.com/SUSE/elemental/pull/674)).
+
+## v3.0.4
+
+Changes since `v3.0.3`, released from the `release-3.0` branch.
+
+### Security
+
+- Updated Go to 1.26.8, `github.com/containerd/containerd/v2` to v2.3.6, and `github.com/containerd/platforms` to v1.0.0-rc.5 to address CVE-2026-53493 and related advisories ([#610](https://github.com/SUSE/elemental/pull/610)).
+- Updated `golang.org/x/net` to v0.60.0 and `github.com/moby/sys/user` to v0.4.1 to address CVE-2026-78669 and CVE-2026-61801 ([#612](https://github.com/SUSE/elemental/pull/612)).
+
+### Dependencies
+
+- Updated `github.com/go-playground/validator/v10` to v10.30.5, `github.com/schollz/progressbar/v3` to v3.19.1, `go.yaml.in/yaml/v3` to v3.0.5, `golang.org/x/crypto` to v0.57.0, `golang.org/x/sys` to v0.48.0, and `k8s.io/mount-utils` to v0.36.5 ([#612](https://github.com/SUSE/elemental/pull/612)).
+
+### Testing And CI
+
+- Removed `elemental3ctl` system extension packages from OBS PR workflows, stopped monitoring the OBS `sysexts` repository, and increased OBS wait timeouts ([#612](https://github.com/SUSE/elemental/pull/612)).
+
+## v3.0.3
+
+Changes since `v3.0.2`, released from the `release-3.0` branch.
+
+### Fixes
+
+- Fixed installs hanging on large disks while systemd-repart discarded the disk. The disk is now discarded once with `blkdiscard` before partitioning ([#580](https://github.com/SUSE/elemental/pull/580)).
+- Fixed `kubernetes/config/server.yaml` being ignored on single-node clusters that declare one node ([#580](https://github.com/SUSE/elemental/pull/580)).
+- Fixed OCI Helm chart references when the repository URL ends with a slash. Invalid chart paths are now reported as errors ([#580](https://github.com/SUSE/elemental/pull/580)).
+
+### Security
+
+- Updated `golang.org/x/crypto` to v0.56.0 and indirect dependencies, including `google.golang.org/grpc` v1.83.2, to address CVE-2026-10722, CVE-2026-56854, CVE-2026-56855, CVE-2026-78662, CVE-2026-56864, CVE-2026-56865, and CVE-2026-84304 ([#582](https://github.com/SUSE/elemental/pull/582)).
+
+## v3.0.2
+
+Changes since `v3.0.1`, released from the `release-3.0` branch.
+
+### Fixes
+
+- Fixed the "Release Date" label in `elemental3 release-info` output ([#530](https://github.com/SUSE/elemental/pull/530)).
+
+### Security
+
+- Updated indirect `google.golang.org/grpc` to v1.82.1 to address GHSA-hrxh-6v49-42gf ([#544](https://github.com/SUSE/elemental/pull/544)).
+
+### Dependencies
+
+- Updated `github.com/containerd/containerd/v2` to v2.3.3, `github.com/google/go-containerregistry` to v0.21.7, `github.com/urfave/cli/v3` to v3.10.1, `golang.org/x/crypto` to v0.54.0, `golang.org/x/sys` to v0.47.0, and `k8s.io/mount-utils` to v0.36.2 ([#525](https://github.com/SUSE/elemental/pull/525)).
+
+## v3.0.1
+
+Changes since `v3.0.0`, released from the `release-3.0` branch.
+
+### Fixes
+
+- Fixed `noCopyOnWrite` being ignored for btrfs read-write volumes such as `/var` ([#510](https://github.com/SUSE/elemental/pull/510)).
+
+### Dependencies
+
+- Updated `github.com/containerd/containerd/v2` to v2.3.2 ([#519](https://github.com/SUSE/elemental/pull/519)).
+
 ## v3.0.0
 
 Changes since `v3.0.0-alpha.20251212`.
