@@ -72,7 +72,7 @@ func DefaultBootEntry(p *platform.Platform, disk string) *EfiBootEntry {
 	switch p.Arch {
 	case platform.Archx86:
 		efiImgName = EfiImgX86
-	case platform.ArchAarch64:
+	case platform.ArchArm64, platform.ArchAarch64:
 		efiImgName = EfiImgArm64
 	case platform.ArchRiscv64:
 		efiImgName = EfiImgRiscv64

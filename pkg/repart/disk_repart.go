@@ -99,7 +99,11 @@ func CreateDiskImage(s *sys.System, filename string, size deployment.MiB, partit
 	} else {
 		sizeFlag = fmt.Sprintf("--size=%dM", size)
 	}
-	flags := []string{"--empty=create", sizeFlag}
+	// Image files are created with 512 bytes logical sectors, regardless of the block size of the filesystem
+	// holding them. Otherwise systemd-repart formats the partitions with the block size, e.g. 4096 bytes, which
+	// the firmware of boards like the VisionFive 2 can not read: U-Boot refuses FAT volumes whose sector size
+	// does not match the one of the storage device, which is 512 bytes for SD cards and most disks.
+	flags := []string{"--empty=create", sizeFlag, "--sector-size=512"}
 	return runSystemdRepart(s, filename, partitions, flags...)
 }
 

@@ -57,6 +57,8 @@ var _ = Describe("System platform", Label("platform"), func() {
 		cmd.CustomizeArgs = cmd.CustomizeFlags{}
 		cmd.UnpackArgs = cmd.UnpackFlags{}
 		cmd.ReleaseInfoArgs = cmd.ReleaseInfoFlags{}
+		cmd.InstallArgs = cmd.InstallFlags{}
+		cmd.InstallerArgs = cmd.InstallerFlags{}
 	})
 
 	It("targets the host platform by default", func() {
@@ -79,6 +81,30 @@ var _ = Describe("System platform", Label("platform"), func() {
 		Expect(run(cmd.NewReleaseInfoCommand("elemental3", captureSystem),
 			"release-info", "--platform", otherPlatform, "oci://registry.example.com/release-manifest:1.0")).To(Succeed())
 		Expect(system.Platform().String()).To(Equal(otherPlatform))
+	})
+
+	It("targets the platform given to install", func() {
+		Expect(run(cmd.NewInstallCommand("elemental3ctl", captureSystem),
+			"install", "--os-image", "registry.example.com/os:1.0", "--target", "/dev/sda", "--platform", otherPlatform)).To(Succeed())
+		Expect(system.Platform().String()).To(Equal(otherPlatform))
+	})
+
+	It("targets the host platform by default on install", func() {
+		Expect(run(cmd.NewInstallCommand("elemental3ctl", captureSystem), "install", "--target", "/dev/sda")).To(Succeed())
+		Expect(system.Platform().String()).To(Equal(fmt.Sprintf("linux/%s", runtime.GOARCH)))
+	})
+
+	It("targets the platform given to build-installer", func() {
+		Expect(run(cmd.NewBuildInstallerCommand("elemental3ctl", captureSystem),
+			"build-installer", "--os-image", "registry.example.com/os:1.0", "--output", "/tmp/out", "--type", "iso",
+			"--platform", otherPlatform)).To(Succeed())
+		Expect(system.Platform().String()).To(Equal(otherPlatform))
+	})
+
+	It("fails on an unsupported platform given to install", func() {
+		err := run(cmd.NewInstallCommand("elemental3ctl", captureSystem), "install", "--platform", "linux/s390")
+		Expect(err).To(MatchError(ContainSubstring("Unsupported --platform option")))
+		Expect(system).To(BeNil())
 	})
 
 	It("fails on an unsupported platform", func() {

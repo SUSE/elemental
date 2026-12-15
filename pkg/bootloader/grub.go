@@ -65,6 +65,10 @@ func NewGrub(s *sys.System, opts ...Option) *Grub {
 }
 
 const (
+	// DeviceTreesDir is the ESP directory holding the device trees, where U-Boot looks for the one it passes
+	// to EFI applications.
+	DeviceTreesDir = "dtb"
+
 	OsReleasePath  = "/etc/os-release"
 	Initrd         = "initrd"
 	DefaultBootID  = "active"
@@ -122,10 +126,16 @@ func (g *Grub) InstallLive(i InstallCtx) error {
 		return fmt.Errorf("installing grub config: %w", err)
 	}
 
-	entry, err := g.installKernelInitrd(i.RootDir, i.Target, liveBootPath)
+	entry, err := g.installKernelInitrd(i.RootDir, i.Target, liveBootPath, isFipsCmdline(i.KernelCmdline))
 	if err != nil {
 		return fmt.Errorf("installing kernel+initrd: %w", err)
 	}
+
+	err = g.installDeviceTrees(i.RootDir, i.Target)
+	if err != nil {
+		return fmt.Errorf("installing device trees: %w", err)
+	}
+
 	entry.CmdLine = i.KernelCmdline
 
 	err = g.writeGrubConfig(filepath.Join(i.Target, liveBootPath, "grub2"), grubLiveCfg, entry)
@@ -167,9 +177,15 @@ func (g *Grub) Install(i InstallCtx) error {
 		return fmt.Errorf("installing grub config: %w", err)
 	}
 
-	entry, err := g.installKernelInitrd(i.RootDir, i.Target, "", i.InitrdExtensions...)
+	fips := isFipsCmdline(i.KernelCmdline) || isFipsCmdline(i.RecKernelCmdline)
+	entry, err := g.installKernelInitrd(i.RootDir, i.Target, "", fips, i.InitrdExtensions...)
 	if err != nil {
 		return fmt.Errorf("installing kernel+initrd: %w", err)
+	}
+
+	err = g.installDeviceTrees(i.RootDir, i.Target)
+	if err != nil {
+		return fmt.Errorf("installing device trees: %w", err)
 	}
 
 	displayName := entry.DisplayName
@@ -494,6 +510,43 @@ func (g *Grub) installGrub(rootPath, espDir string) error {
 	return nil
 }
 
+// installDeviceTrees mirrors the device trees shipped with the kernel of the given root tree, found at
+// /usr/lib/modules/<version>/dtb, to the dtb directory of the given ESP tree, or of the installer media
+// tree the ESP is populated from. This is where U-Boot looks for the device tree named by its fdtfile
+// variable before starting an EFI application, so the kernel is booted with a device tree matching its
+// version and including the U-Boot fixups, e.g. the memory size or the memory reserved by OpenSBI. The ESP
+// only holds the device trees of the last installed kernel, as U-Boot loads them before GRUB selects a
+// boot entry. Nothing is done if the kernel does not ship device trees.
+func (g *Grub) installDeviceTrees(rootPath, espDir string) error {
+	_, kernelVersion, err := vfs.FindKernel(g.s.FS(), rootPath)
+	if err != nil {
+		return fmt.Errorf("finding kernel: %w", err)
+	}
+
+	srcDir := filepath.Join(rootPath, "usr", "lib", "modules", kernelVersion, DeviceTreesDir)
+	if ok, _ := vfs.IsDir(g.s.FS(), srcDir, true); !ok {
+		g.s.Logger().Debug("No device trees found at %s", srcDir)
+		return nil
+	}
+
+	g.s.Logger().Info("Syncing device trees to ESP...")
+
+	target := filepath.Join(espDir, DeviceTreesDir)
+	err = vfs.MkdirAll(g.s.FS(), target, vfs.DirPerm)
+	if err != nil {
+		return fmt.Errorf("creating dir '%s': %w", target, err)
+	}
+
+	// Since we are copying to a vfat filesystem we have to skip symlinks.
+	r := rsync.NewRsync(g.s, rsync.WithFlags("--archive", "--recursive", "--no-links"))
+	err = r.MirrorData(srcDir, target, nil, nil)
+	if err != nil {
+		return fmt.Errorf("syncing device trees: %w", err)
+	}
+
+	return nil
+}
+
 // readIDAndName parses OS ID and OS name from os-relese file. Returns error of no OS ID is found.
 func (g *Grub) readIDAndName(rootPath string) (osID string, displayName string, err error) {
 	g.s.Logger().Info("Reading OS Release")
@@ -522,12 +575,12 @@ func (g *Grub) readIDAndName(rootPath string) (osID string, displayName string, 
 //
 // This function takes a rootPath to find and copy kernel and initrd from there. The espDir parameter
 // is the target path where artifacts will be copied to. The subfolder specifies the location under espDir
-// where artifacts will be copied (mostly used on live images to specify a "boot" folder). The snapshotID parameter
-// is an identifier of the non default generated grubBootEntry. Finally kernelCmdline provides the kernel arguments
-// for the generated grubBootEntries.
+// where artifacts will be copied (mostly used on live images to specify a "boot" folder). The fips parameter makes
+// the kernel .hmac file mandatory, as it is required to boot in FIPS mode, otherwise it is only copied if present.
+// Finally extensions are the CPIO files stacked into the initrd.
 //
-// Returns a grubBootEntry list with two items, one defined as a default entry and another one identified with the provided ID.
-func (g *Grub) installKernelInitrd(rootPath, espDir, subfolder string, extensions ...string) (grubBootEntry, error) {
+// Returns a grubBootEntry with the kernel and initrd paths relative to espDir.
+func (g *Grub) installKernelInitrd(rootPath, espDir, subfolder string, fips bool, extensions ...string) (grubBootEntry, error) {
 	g.s.Logger().Info("Installing kernel/initrd")
 	entry := grubBootEntry{}
 
@@ -552,15 +605,19 @@ func (g *Grub) installKernelInitrd(rootPath, espDir, subfolder string, extension
 		return entry, fmt.Errorf("copying kernel '%s': %w", kernel, err)
 	}
 
-	// Copy kernel .hmac in order to enable FIPS.
+	// Copy kernel .hmac in order to enable FIPS. It is only required to boot in FIPS mode,
+	// as only then the initrd checks the kernel integrity with it.
 	kernelHmac, err := vfs.FindKernelHmac(g.s.FS(), kernel)
-	if err != nil {
+	switch {
+	case err == nil:
+		err = vfs.CopyFile(g.s.FS(), kernelHmac, targetDir)
+		if err != nil {
+			return entry, fmt.Errorf("copying kernel hmac '%s': %w", kernelHmac, err)
+		}
+	case fips:
 		return entry, fmt.Errorf("finding kernel hmac '%s': %w", kernel, err)
-	}
-
-	err = vfs.CopyFile(g.s.FS(), kernelHmac, targetDir)
-	if err != nil {
-		return entry, fmt.Errorf("copying kernel hmac '%s': %w", kernelHmac, err)
+	default:
+		g.s.Logger().Warn("Kernel hmac not found, the system can not boot in FIPS mode: %s", err.Error())
 	}
 
 	initrdPath, err := g.findInitrd(kernel)
@@ -629,6 +686,11 @@ func (g *Grub) installNetbootKernelInitrd(rootPath, target string) (grubBootEntr
 	entry.Initrd = filepath.Join("/", liveBootPath, Initrd)
 
 	return entry, nil
+}
+
+// isFipsCmdline returns true if the given kernel command line boots the system in FIPS mode
+func isFipsCmdline(cmdline string) bool {
+	return slices.Contains(strings.Fields(cmdline), "fips=1")
 }
 
 // findInitrd returns the initrd sitting next to the given kernel file
