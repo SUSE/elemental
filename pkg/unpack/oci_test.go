@@ -65,6 +65,22 @@ var _ = Describe("OCIUnpacker", Label("oci", "rootlesskit"), func() {
 		Expect(string(data)).To(ContainSubstring("VERSION_ID=3.21.3"))
 		Expect(digest).To(ContainSubstring("sha256:"))
 	})
+	It("Extracts a single file reached through a symlink from a remote alpine image", func() {
+		unpacker := unpack.NewOCIUnpacker(s, alpineImageRef, unpack.WithLocalOCI(false))
+		Expect(vfs.MkdirAll(tfs, "/target", vfs.DirPerm)).To(Succeed())
+		// In alpine, /etc/os-release is a symlink to ../usr/lib/os-release.
+		digest, file, err := unpacker.ExtractFile(context.Background(), []string{"/etc/os-release"}, "/target/os-release")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(digest).To(ContainSubstring("sha256:"))
+		Expect(file).To(Equal("/usr/lib/os-release"))
+		data, err := tfs.ReadFile("/target/os-release")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(data)).To(ContainSubstring("VERSION_ID=3.21.3"))
+		// Nothing else of the image is written.
+		entries, err := tfs.ReadDir("/target")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(entries).To(HaveLen(1))
+	})
 	It("Fails to unpacks a remote bogus image", func() {
 		unpacker := unpack.NewOCIUnpacker(s, bogusImageRef, unpack.WithLocalOCI(false))
 		Expect(vfs.MkdirAll(tfs, "/target/root", vfs.DirPerm)).To(Succeed())
