@@ -21,6 +21,8 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -58,13 +60,48 @@ func ownerOf(path string) int {
 	return int(info.Sys().(*syscall.Stat_t).Uid)
 }
 
+// failingReader serves data and then fails with err instead of returning io.EOF.
+type failingReader struct {
+	data io.Reader
+	err  error
+}
+
+func (f *failingReader) Read(p []byte) (int, error) {
+	n, err := f.data.Read(p)
+	if errors.Is(err, io.EOF) {
+		return n, f.err
+	}
+	return n, err
+}
+
+// countingReader records whether the underlying reader was consumed until io.EOF.
+type countingReader struct {
+	r   io.Reader
+	eof bool
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	if errors.Is(err, io.EOF) {
+		c.eof = true
+	}
+	return n, err
+}
+
 var _ = Describe("Apply", func() {
 	const owner = 4242
 	acceptAll := func(*tar.Header) (bool, error) { return true, nil }
+	var dest string
+
+	BeforeEach(func() {
+		dest = GinkgoT().TempDir()
+	})
+
+	AfterEach(func() {
+		Expect(os.RemoveAll(dest)).To(Succeed())
+	})
 
 	It("preserves the owners recorded in the archive by default", func() {
-		dest := GinkgoT().TempDir()
-
 		_, err := containerd.Apply(context.Background(), dest, ownedTar(owner, owner), acceptAll)
 
 		if os.Geteuid() == 0 {
@@ -78,8 +115,6 @@ var _ = Describe("Apply", func() {
 	})
 
 	It("keeps the files owned by the current user with WithNoSameOwner", func() {
-		dest := GinkgoT().TempDir()
-
 		_, err := containerd.Apply(context.Background(), dest, ownedTar(owner, owner), acceptAll, containerd.WithNoSameOwner())
 		Expect(err).ToNot(HaveOccurred())
 
@@ -87,5 +122,41 @@ var _ = Describe("Apply", func() {
 		data, err := os.ReadFile(filepath.Join(dest, "file"))
 		Expect(err).ToNot(HaveOccurred())
 		Expect(string(data)).To(Equal("data\n"))
+	})
+
+	Describe("read errors after the tar end-of-archive marker", func() {
+		var readErr error
+
+		BeforeEach(func() {
+			readErr = errors.New("simulated read failure")
+		})
+
+		It("returns the read error hidden behind the end of the tar stream", func() {
+			r := &failingReader{data: ownedTar(os.Geteuid(), os.Getegid()), err: readErr}
+
+			_, err := containerd.Apply(context.Background(), dest, r, acceptAll, containerd.WithNoSameOwner())
+			Expect(err).To(MatchError(ContainSubstring("reading image tar stream")))
+		})
+
+		It("returns the read error when the stream ends without a tar trailer", func() {
+			var buf bytes.Buffer
+			tw := tar.NewWriter(&buf)
+			Expect(tw.WriteHeader(&tar.Header{Name: "file", Typeflag: tar.TypeReg, Mode: 0o644, Size: 0})).To(Succeed())
+			// No tw.Close(): the end-of-archive marker is never written.
+			r := &failingReader{data: bytes.NewReader(buf.Bytes()), err: readErr}
+
+			_, err := containerd.Apply(context.Background(), dest, r, acceptAll, containerd.WithNoSameOwner())
+			Expect(err).To(MatchError(ContainSubstring("applying image tar stream")))
+		})
+
+		It("drains the remaining stream after the tar end-of-archive marker", func() {
+			trailing := bytes.Repeat([]byte{0}, 64*1024)
+			data := io.MultiReader(ownedTar(os.Geteuid(), os.Getegid()), bytes.NewReader(trailing))
+			r := &countingReader{r: data}
+
+			_, err := containerd.Apply(context.Background(), dest, r, acceptAll, containerd.WithNoSameOwner())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(r.eof).To(BeTrue(), "reader should be consumed until EOF")
+		})
 	})
 })

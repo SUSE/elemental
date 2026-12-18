@@ -92,7 +92,19 @@ func Apply(ctx context.Context, destination string, r io.Reader, filter func(h *
 		archiveOpts = append(archiveOpts, archive.WithNoSameOwner())
 	}
 
-	return archive.Apply(ctx, destination, r, archiveOpts...)
+	nBytes, err := archive.Apply(ctx, destination, r, archiveOpts...)
+	if err == nil {
+		// Apply exits on io.EOF, however there still could be a read error pending to be processed
+		// which we only catch by draining the reader. Also, archive.Apply stops at the tar
+		// end-of-archive marker, which is before the end of the compressed stream which is
+		// relevant if want to perform some sort of digest validation at some point.
+		_, err = io.Copy(io.Discard, r)
+		if err != nil {
+			return nBytes, fmt.Errorf("reading image tar stream: %w", err)
+		}
+		return nBytes, nil
+	}
+	return nBytes, fmt.Errorf("applying image tar stream: %w", err)
 }
 
 type Wrapper struct {
