@@ -20,6 +20,7 @@ package cmd
 import (
 	"context"
 	"fmt"
+	"runtime"
 
 	"github.com/urfave/cli/v3"
 )
@@ -36,6 +37,7 @@ type InstallerFlags struct {
 	Label                string
 	KernelCmdLine        string
 	Type                 string
+	Platform             string
 }
 
 var InstallerArgs InstallerFlags
@@ -45,7 +47,10 @@ func NewBuildInstallerCommand(appName string, action func(context.Context, *cli.
 		Name:      "build-installer",
 		Usage:     "Build an installer media",
 		UsageText: fmt.Sprintf("%s build-installer [OPTIONS]", appName),
-		Action:    action,
+		Before: func(ctx context.Context, cmd *cli.Command) (context.Context, error) {
+			return ctx, setSystemPlatform(cmd, InstallerArgs.Platform)
+		},
+		Action: action,
 		Flags: []cli.Flag{
 			&cli.StringFlag{
 				Name:        "install-config",
@@ -126,6 +131,12 @@ func NewBuildInstallerCommand(appName string, action func(context.Context, *cli.
 				Usage:       "Type of the installer media, 'iso', 'raw' or 'qcow2'",
 				Destination: &InstallerArgs.Type,
 				Required:    true,
+			},
+			&cli.StringFlag{
+				Name:        platformFlg,
+				Usage:       platformDesc,
+				Destination: &InstallerArgs.Platform,
+				Value:       fmt.Sprintf("linux/%s", runtime.GOARCH),
 			},
 		},
 	}
