@@ -19,6 +19,7 @@ package extractor_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math/rand"
 	"os"
@@ -159,6 +160,57 @@ var _ = Describe("OCIFileExtractor", Label("file-extractor"), func() {
 		Expect(file).To(BeEmpty())
 	})
 
+	It("extracts the file alone when the unpacker can, without a full unpack", func() {
+		files := &fileUnpackerMock{unpackerMock: unpacker, file: "/usr/share/real.yaml"}
+		storeRoot, err := vfs.TempDir(tfs, "", "extractor-store-")
+		Expect(err).ToNot(HaveOccurred())
+		extr, err := extractor.New(system, defaultSearchPaths, extractor.WithOCIUnpacker(files), extractor.WithStore(storeRoot))
+		Expect(err).ToNot(HaveOccurred())
+
+		file, err := extr.ExtractFrom(dummyOCI)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(files.patterns).To(Equal(defaultSearchPaths))
+		Expect(files.fullUnpacks).To(Equal(0))
+		Expect(file).To(Equal(filepath.Join(storeRoot, strings.Split(unpacker.digest, ":")[1], "real.yaml")))
+		data, err := tfs.ReadFile(file)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(data)).To(Equal(dummyContent))
+
+		// Only the stored file is left in the store: the temporary file was moved.
+		entries, err := tfs.ReadDir(storeRoot)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(entries).To(HaveLen(1))
+	})
+
+	It("falls back to a full unpack when the unpacker cannot extract the file alone", func() {
+		files := &fileUnpackerMock{unpackerMock: unpacker, err: fmt.Errorf("containerd image: %w", errors.ErrUnsupported)}
+		extr, err := extractor.New(system, defaultSearchPaths, extractor.WithOCIUnpacker(files))
+		Expect(err).ToNot(HaveOccurred())
+
+		file, err := extr.ExtractFrom(dummyOCI)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(files.fullUnpacks).To(Equal(1))
+		Expect(filepath.Base(file)).To(Equal(fileName))
+	})
+
+	It("fails without a full unpack when extracting the file alone fails", func() {
+		files := &fileUnpackerMock{unpackerMock: unpacker, err: fmt.Errorf("failed to find file matching [file*.yaml] in the image")}
+		storeRoot, err := vfs.TempDir(tfs, "", "extractor-store-")
+		Expect(err).ToNot(HaveOccurred())
+		extr, err := extractor.New(system, defaultSearchPaths, extractor.WithOCIUnpacker(files), extractor.WithStore(storeRoot))
+		Expect(err).ToNot(HaveOccurred())
+
+		file, err := extr.ExtractFrom(dummyOCI)
+		Expect(err).To(MatchError("extracting file from oci image: failed to find file matching [file*.yaml] in the image"))
+		Expect(file).To(BeEmpty())
+		Expect(files.fullUnpacks).To(Equal(0))
+
+		// The temporary file is removed.
+		entries, err := tfs.ReadDir(storeRoot)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(entries).To(BeEmpty())
+	})
+
 	It("fails when produced digest is not in an OCI format", func() {
 		unpacker.digest = "d41d8cd98f00b204e9800998ecf8427e"
 		expErr := fmt.Sprintf("generating file store based on digest: invalid digest format '%s', expected '<algorithm>:<hash>'", unpacker.digest)
@@ -219,6 +271,32 @@ func (u unpackerMock) Unpack(ctx context.Context, uri, dest string, local bool) 
 	}
 
 	return u.digest, nil
+}
+
+// fileUnpackerMock can also extract the file alone, as the default unpacker does.
+type fileUnpackerMock struct {
+	*unpackerMock
+	// file is the path in the image of the extracted file, or err the error extracting it.
+	file        string
+	err         error
+	patterns    []string
+	fullUnpacks int
+}
+
+func (u *fileUnpackerMock) Unpack(ctx context.Context, uri, dest string, local bool) (string, error) {
+	u.fullUnpacks++
+	return u.unpackerMock.Unpack(ctx, uri, dest, local)
+}
+
+func (u *fileUnpackerMock) ExtractFile(ctx context.Context, uri string, local bool, patterns []string, dest string) (string, string, error) {
+	u.patterns = patterns
+	if u.err != nil {
+		return "", "", u.err
+	}
+	if err := u.tfs.WriteFile(dest, []byte(dummyContent), 0644); err != nil {
+		return "", "", err
+	}
+	return u.digest, u.file, nil
 }
 
 func randomDigestEnc(n int) string {
