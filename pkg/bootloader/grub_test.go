@@ -216,6 +216,30 @@ var _ = Describe("Grub tests", Label("bootloader", "grub"), func() {
 		Expect(string(data)).To(ContainSubstring("linux /boot/vmlinuz root=live:http://server/installer.iso rd.neednet=1"))
 		Expect(string(data)).To(ContainSubstring("initrd /boot/initrd"))
 	})
+	It("Installs grub for netboot keeping the live kernel path", func() {
+		i.Target = "/iso/dir"
+		Expect(grub.InstallLive(i)).To(Succeed())
+
+		err := grub.InstallNetboot(bootloader.InstallCtx{
+			RootDir:        "/iso/dir",
+			Target:         "/netboot/dir",
+			KernelCmdline:  "root=LABEL=SYSTEM elm.ramdisk.url=http://server/ramdisk.iso",
+			KeepKernelPath: true,
+		})
+		Expect(err).ToNot(HaveOccurred())
+
+		// Kernel and initrd keep the path they have in the live tree
+		Expect(vfs.Exists(tfs, "/netboot/dir/boot/vmlinuz")).To(BeFalse())
+		Expect(vfs.Exists(tfs, "/netboot/dir/boot/opensuse-tumbleweed/6.14.4-1-default/vmlinuz")).To(BeTrue())
+		info, err := tfs.Stat("/netboot/dir/boot/opensuse-tumbleweed/6.14.4-1-default/initrd")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(info.Mode().Perm()).To(Equal(os.FileMode(0o644)))
+
+		data, err := tfs.ReadFile("/netboot/dir/EFI/BOOT/grub.cfg")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(string(data)).To(ContainSubstring("linux /boot/opensuse-tumbleweed/6.14.4-1-default/vmlinuz root=LABEL=SYSTEM elm.ramdisk.url=http://server/ramdisk.iso"))
+		Expect(string(data)).To(ContainSubstring("initrd /boot/opensuse-tumbleweed/6.14.4-1-default/initrd"))
+	})
 	It("Installs grub for netboot from a LiveOS tree with a non-vmlinuz kernel", func() {
 		i.Target = "/iso/dir"
 		Expect(grub.InstallLive(i)).To(Succeed())

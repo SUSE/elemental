@@ -30,6 +30,7 @@ import (
 )
 
 // CreateCPIO walks a directory and streams the contents into the given generated CPIO file.
+// The source directory itself is not included in the archive and all entries are owned by root.
 // Requires cpio binary present in the current PATH.
 func CreateCPIO(ctx context.Context, s *sys.System, sourceDir, outputPath string) (err error) {
 	outFile, err := s.FS().Create(outputPath)
@@ -55,6 +56,15 @@ func CreateCPIO(ctx context.Context, s *sys.System, sourceDir, outputPath string
 				return err
 			}
 
+			// Skip the root directory entry itself. Archives are commonly appended
+			// to an existing initramfs and the kernel applies directory entry modes
+			// to already existing directories, thus a "." entry would override the
+			// permissions of the initramfs root with the ones of sourceDir (e.g.
+			// 0700 for temporary directories).
+			if relPath == "." {
+				return nil
+			}
+
 			// Feed the relative path to cpio, terminated by a null byte (\x00)
 			_, writeErr := io.WriteString(stdin, relPath+"\x00")
 			return writeErr
@@ -66,7 +76,7 @@ func CreateCPIO(ctx context.Context, s *sys.System, sourceDir, outputPath string
 		return fmt.Errorf("defining the real path for %q: %w", sourceDir, err)
 	}
 
-	err = s.Runner().RunContextWithPipe(ctx, callback, outFile, nil, realSource, nil, "cpio", "-0", "-o", "-H", "newc")
+	err = s.Runner().RunContextWithPipe(ctx, callback, outFile, nil, realSource, nil, "cpio", "-0", "-o", "-H", "newc", "-R", "0:0")
 	if err != nil {
 		return err
 	}

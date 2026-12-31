@@ -80,7 +80,7 @@ func NewCustomizeCommand(appName string, action func(context.Context, *cli.Comma
 		Flags: []cli.Flag{
 			&cli.StringFlag{
 				Name:        "type",
-				Usage:       "Type of the installer media, 'iso', 'raw' or 'qcow2'",
+				Usage:       "Type of the installer media, 'iso', 'raw', 'qcow2', or 'ramdisk-iso'",
 				Destination: &CustomizeArgs.MediaType,
 				Value:       installer.ISO.String(),
 			},

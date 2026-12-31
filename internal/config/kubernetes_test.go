@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -397,6 +398,46 @@ var _ = Describe("Kubernetes", func() {
 
 			Expect(*data).To(ContainSubstring(`IS_INIT_NODE=true`))
 			Expect(*data).To(ContainSubstring(`NODETYPE=server`))
+		})
+
+		It("Derives a stable node password if requested", func() {
+			m := NewManager(
+				system,
+				defaultHelm,
+				WithDownloader(&downloaderMock{}),
+				WithUnpackFunc(defaultUnpack),
+			)
+
+			conf := &image.Configuration{Kubernetes: kubernetes.Kubernetes{NodePassword: kubernetes.NodePasswordStable}}
+
+			Expect(m.configureKubernetes(context.Background(), conf, defaultManifest, output, config)).To(Succeed())
+
+			data := findFileContentsInConfig(config, filepath.Join("/", image.KubernetesPath(), k8sConfDeployScriptName))
+			Expect(data).NotTo(BeNil())
+			Expect(*data).To(ContainSubstring(`NODE_PASSWORD_FILE=/etc/rancher/node/password`))
+			Expect(*data).To(ContainSubstring(`/sys/class/dmi/id/product_uuid`))
+			Expect(*data).To(ContainSubstring(`sed -nE 's/^token:[[:space:]]*//p' "${CONFIGFILE}"`))
+			Expect(strings.Index(*data, "NODE_PASSWORD_FILE=")).To(BeNumerically("<", strings.Index(*data, "systemctl enable --now")))
+		})
+
+		It("Keeps the RKE2 node password handling by default", func() {
+			for _, nodePassword := range []string{"", kubernetes.NodePasswordRKE2} {
+				config = &butane.Config{}
+				m := NewManager(
+					system,
+					defaultHelm,
+					WithDownloader(&downloaderMock{}),
+					WithUnpackFunc(defaultUnpack),
+				)
+
+				conf := &image.Configuration{Kubernetes: kubernetes.Kubernetes{NodePassword: nodePassword}}
+
+				Expect(m.configureKubernetes(context.Background(), conf, defaultManifest, output, config)).To(Succeed())
+
+				data := findFileContentsInConfig(config, filepath.Join("/", image.KubernetesPath(), k8sConfDeployScriptName))
+				Expect(data).NotTo(BeNil())
+				Expect(*data).ToNot(ContainSubstring(`/etc/rancher/node/password`))
+			}
 		})
 
 		It("Uses server init config for a single explicitly configured server node", func() {

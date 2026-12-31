@@ -36,6 +36,7 @@ import (
 	"github.com/suse/elemental/v3/pkg/cache"
 	"github.com/suse/elemental/v3/pkg/extractor"
 	"github.com/suse/elemental/v3/pkg/helm"
+	"github.com/suse/elemental/v3/pkg/installer"
 	"github.com/suse/elemental/v3/pkg/sys"
 	"github.com/suse/elemental/v3/pkg/sys/platform"
 	"github.com/suse/elemental/v3/pkg/sys/vfs"
@@ -102,7 +103,11 @@ func Customize(ctx context.Context, cmd *cli.Command) error {
 
 func resolveOutputPaths(fs vfs.FS, args *cmdpkg.CustomizeFlags) (imagePath, configPath string) {
 	imagePath = args.OutputPath
-	imageName := fmt.Sprintf("image-%s.%s", time.Now().UTC().Format("2006-01-02T15-04-05"), args.MediaType)
+	ext := args.MediaType
+	if ext == installer.RAMDisk.String() {
+		ext = installer.ISO.String()
+	}
+	imageName := fmt.Sprintf("image-%s.%s", time.Now().UTC().Format("2006-01-02T15-04-05"), ext)
 	if imagePath == "" {
 		imagePath = filepath.Join(args.ConfigDir, imageName)
 	} else if isDir, err := vfs.IsDir(fs, imagePath); err == nil && isDir {

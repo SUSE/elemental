@@ -69,6 +69,8 @@ raw:
 iso:
   device: "/dev/sda"
   netbootURL: http://localhost:8080/elemental.iso
+ramDisk:
+  size: 16G
 ```
 
 * `bootloader` - Required; Specifies the bootloader that will load the operating system.
@@ -77,8 +79,10 @@ iso:
 * `raw` - Required for RAW and qcow2 images; Specifies disk image configurations.
   * `diskSize` - Required; Specifies the size of the resulting disk image. For qcow2 images this is the virtual disk size.
 * `iso` - Required for ISO images; Specifies ISO image configurations.
-  * `device` - Required; Specifies the disk that will be used as the install device.
-  * `netbootURL` - Required for netboot; When set, a netboot directory with the necessary netboot artifacts will be created next to the ISO for network booting. Specifies the URL that the customized ISO is fetched from. Supports `http://`, `https://`, and `nfs://`
+  * `device` - Required; Specifies the disk that will be used as the install device. Not used by RAM disk ISOs (`ramdisk-iso`).
+  * `netbootURL` - Required for netboot; When set, a netboot directory with the necessary netboot artifacts will be created next to the ISO for network booting. Specifies the URL that the customized ISO is fetched from. Supports `http://`, `https://`, and `nfs://`. Also applies to RAM disk ISOs (`ramdisk-iso`).
+* `ramDisk` - Optional; Specifies RAM disk ISO (`ramdisk-iso`) configurations.
+  * `size` - Optional; Specifies the size limit of the RAM disk the operating system is installed into at boot, e.g. `24G`. Defaults to `16G`. Memory is only consumed as data is written into the RAM disk, see [RAM disk ISOs](image-customization.md#ram-disk-isos).
 
 ### butane.yaml
 
@@ -157,6 +161,7 @@ network:
     apiHost: api.cluster01.example.com
     apiVIP6: fd12:3456:789a::21
     apiVIPMode: managed
+nodePassword: stable
 embeddedRegistry:
   containerImages:
     - name: registry.rancher.com/rancher/shell:v0.5.0
@@ -195,6 +200,15 @@ embeddedRegistry:
   * `apiVIP6` -  Required for multi-node clusters if not using `apiVIP`; Specifies the IPv6 address which will serve as the cluster LoadBalancer.
   * `apiHost` - Optional; Specifies the domain address for accessing the cluster.
   * `apiVIPMode` - Optional; Specifies how the API VIP will be handled. Supported values: `managed` (default), `external`. `managed` uses MetalLB to serve the desired IPv4/IPv6 addresses. `external` expects a user-defined third-party loadbalancing mechanism for IPv4/IPv6 address handling.
+* `nodePassword` - Optional; Specifies how the RKE2 node password is set. Supported values: `rke2` (default for all image types except `ramdisk-iso`) and `stable` (default for `ramdisk-iso`).
+  RKE2 generates a random node password when a node first joins the cluster and rejects the node if it joins again with the same hostname but a different password, e.g. after losing its local state.
+  `rke2` keeps this behavior, so a node that lost its state can only join again once its node password secret is deleted from the cluster
+  (`kubectl -n kube-system delete secret <hostname>.node-password.rke2`).
+  `stable` derives the node password from the cluster token and the machine SMBIOS UUID (falling back to `/etc/machine-id` if the firmware provides no usable UUID),
+  so the same machine always presents the same password and can join again with the same hostname, as RAM disk based nodes do on every boot.
+  Note that changing the token or replacing the hardware of a node (e.g. the motherboard, or recreating a virtual machine with a new UUID) changes its password,
+  in which case its node password secret has to be deleted before it can join again.
+  The token must be part of the node configuration file (see [Kubernetes Directory](#kubernetes-directory)), otherwise RKE2 generates a random password.
 * `embeddedRegistry` - Optional; Allows you to specify additional container images to be part of the final air-gapped build.
   * `containerImages` - Optional; Defines list of container images to embed, deduplicated with the ones discovered automatically from Helm charts and Kubernetes manifests.
     * `name` - Required; Specifies the name, with a tag or digest, of a container image to be air-gapped.

@@ -57,6 +57,11 @@ type InstallCtx struct {
 	// InitrdExtensions is the list of CPIO files to stack into the stock initrd. These CPIO files are mostly
 	// used to inject additional setup into the stock initrd.
 	InitrdExtensions []string
+
+	// KeepKernelPath makes netboot installations keep the kernel and initrd at their path relative to
+	// RootDir, instead of placing them at /boot/vmlinuz and /boot/initrd. The kernel is then booted from
+	// the same path as from the live media (e.g. the FIPS kernel integrity check relies on it).
+	KeepKernelPath bool
 }
 
 const (

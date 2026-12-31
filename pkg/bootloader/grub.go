@@ -91,7 +91,7 @@ var grubNetbootCfg []byte
 func (g *Grub) InstallNetboot(i InstallCtx) error {
 	g.s.Logger().Info("Preparing GRUB bootloader for netboot")
 
-	entry, err := g.installNetbootKernelInitrd(i.RootDir, i.Target)
+	entry, err := g.installNetbootKernelInitrd(i.RootDir, i.Target, i.KeepKernelPath)
 	if err != nil {
 		return fmt.Errorf("installing netboot kernel+initrd: %w", err)
 	}
@@ -586,7 +586,7 @@ func (g *Grub) installKernelInitrd(rootPath, espDir, subfolder string, extension
 // found then copied world readable to make them work with HTTP.
 //
 // Returns a grubBootEntry with Kernel and Initrd paths relative to root of target.
-func (g *Grub) installNetbootKernelInitrd(rootPath, target string) (grubBootEntry, error) {
+func (g *Grub) installNetbootKernelInitrd(rootPath, target string, keepPath bool) (grubBootEntry, error) {
 	g.s.Logger().Info("Installing kernel/initrd")
 	entry := grubBootEntry{}
 
@@ -602,6 +602,17 @@ func (g *Grub) installNetbootKernelInitrd(rootPath, target string) (grubBootEntr
 	}
 
 	kernelTarget := filepath.Join(targetDir, "vmlinuz")
+	if keepPath {
+		rel, err := filepath.Rel(rootPath, kernelPath)
+		if err != nil {
+			return entry, fmt.Errorf("resolving kernel path: %w", err)
+		}
+		kernelTarget = filepath.Join(target, rel)
+		err = vfs.MkdirAll(g.s.FS(), filepath.Dir(kernelTarget), vfs.DirPerm)
+		if err != nil {
+			return entry, fmt.Errorf("creating kernel dir: %w", err)
+		}
+	}
 	err = vfs.CopyFile(g.s.FS(), kernelPath, kernelTarget)
 	if err != nil {
 		return entry, fmt.Errorf("copying kernel '%s': %w", kernelPath, err)
@@ -613,6 +624,9 @@ func (g *Grub) installNetbootKernelInitrd(rootPath, target string) (grubBootEntr
 	}
 
 	initrdTarget := filepath.Join(targetDir, Initrd)
+	if keepPath {
+		initrdTarget = filepath.Join(filepath.Dir(kernelTarget), Initrd)
+	}
 	err = vfs.CopyFile(g.s.FS(), initrdPath, initrdTarget)
 	if err != nil {
 		return entry, fmt.Errorf("copying initrd '%s': %w", initrdPath, err)
@@ -627,6 +641,10 @@ func (g *Grub) installNetbootKernelInitrd(rootPath, target string) (grubBootEntr
 
 	entry.Linux = filepath.Join("/", liveBootPath, "vmlinuz")
 	entry.Initrd = filepath.Join("/", liveBootPath, Initrd)
+	if keepPath {
+		entry.Linux = filepath.Join("/", strings.TrimPrefix(kernelTarget, target))
+		entry.Initrd = filepath.Join("/", strings.TrimPrefix(initrdTarget, target))
+	}
 
 	return entry, nil
 }

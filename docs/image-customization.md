@@ -64,7 +64,7 @@ Starting the customization process can be done either by directly working with t
 #### Binary
 
 ```shell
-sudo elemental3 customize --type <raw/qcow2/iso> --config-dir <path>
+sudo elemental3 customize --type <raw/qcow2/iso/ramdisk-iso> --config-dir <path>
 ```
 
 > **IMPORTANT:** The above process is long running, as it involves pulling multiple component images over the network.
@@ -94,6 +94,11 @@ Run the customization process:
 * For ISO media:
    ```shell
    podman run -it -v <PATH_TO_CONFIG_DIR>:/config $ELEMENTAL_IMAGE customize --type iso
+   ```
+
+* For a live ISO running from a RAM disk (diskless nodes, see [RAM disk ISOs](#ram-disk-isos)):
+   ```shell
+   podman run -it -v <PATH_TO_CONFIG_DIR>:/config $ELEMENTAL_IMAGE customize --type ramdisk-iso
    ```
 
 > **IMPORTANT:** The above process is long running, as it involves pulling multiple component images over the network.
@@ -128,6 +133,71 @@ repeated or given a comma separated list, and `.qcow2` is appended to names that
 
 The base image path is recorded in each overlay relative to the overlay itself, so keep the base image in the same directory when
 moving or copying the images. Do not modify or boot the base image directly once overlays depend on it.
+
+### RAM disk ISOs
+
+The `ramdisk-iso` image type produces a live ISO for nodes without local storage, e.g. Kubernetes worker nodes provisioned through
+the Metal3 `live-iso` option. The output file uses the `.iso` extension.
+
+Every time the ISO boots, the initrd creates a RAM disk, installs the operating system into it exactly as the `iso` type installs
+it into a disk (same partition layout, without the recovery partition) and then boots the installed system from it. The
+configuration from the configuration directory (network, Kubernetes, Ignition/Butane, custom scripts, etc.) is applied as on any
+other first boot. The ISO is no longer used once the node has booted, and virtual media can be detached at that point.
+
+As a consequence:
+
+* Nodes do not keep any state across reboots: every boot is a fresh installation and first boot. Persistent data must be kept
+  outside of the node, e.g. on network storage.
+* Nodes are not upgraded in place. To upgrade, customize a new ISO based on the new release and boot the nodes from it.
+  Set the cluster `token` in the Kubernetes server configuration (see [Kubernetes Directory](configuration-directory.md#kubernetes-directory)):
+  otherwise a new token is generated on every customization, and nodes booted from a new ISO cannot join the existing cluster.
+* Kubernetes nodes join the cluster again with the same hostname on every boot. To allow this, the RKE2 node password is derived
+  from the cluster token and the machine identity by default, see `nodePassword` in the
+  [cluster.yaml](configuration-directory.md#clusteryaml) documentation. The token must be part of the node configuration file.
+
+The RAM disk is a sparse file on a `tmpfs`, so its size, `ramDisk.size` in `install.yaml` (`16G` by default), is a limit rather
+than a reservation: memory is only consumed as data is written to it and released again when data is deleted. Plan the node memory
+for the operating system plus everything written to the disk at runtime, such as container images, container writable layers,
+logs and `emptyDir` volumes. As a reference, a worker node running a handful of workloads uses around 6GiB of RAM disk. When the
+RAM disk is full, writes fail as they would on a full disk. Note that the RAM disk pages written on behalf of a workload are
+charged to the memory cgroup of the writing process, e.g. container images pulled by RKE2 count against the RKE2 service memory.
+
+`iso.device` from `install.yaml` is ignored for this image type, and `ramDisk.size` is only used by it. The ISO is booted with the
+kernel command line of the installed system (`kernelCmdLine` from `install.yaml`).
+
+To boot a node from the ISO with Metal3, reference the image from the `BareMetalHost` with the `live-iso` disk format:
+
+```yaml
+apiVersion: metal3.io/v1alpha1
+kind: BareMetalHost
+metadata:
+  name: worker-1
+spec:
+  online: true
+  image:
+    url: http://images.example.com/elemental-ramdisk.iso
+    format: live-iso
+```
+
+The node boots from the ISO through virtual media, and installs into a RAM disk again whenever it is booted from it.
+
+#### Netboot
+
+As for the `iso` type, setting `iso.netbootURL` in `install.yaml` creates a `<image-name>-netboot` directory next to the ISO,
+holding the bootloader, kernel and initrd to boot the nodes over the network (PXE or UEFI HTTP boot). The netboot directory has to
+be served by the netboot infrastructure (e.g. TFTP or HTTP), and the ISO itself from `iso.netbootURL`.
+
+When netbooted, the initrd brings up a temporary network, fetches the ISO from `iso.netbootURL` and installs from it into the
+RAM disk:
+
+* `http://` and `https://` URLs are downloaded into memory for the installation, so the node needs additional memory of the size of
+  the ISO while it boots. The memory is released once the installation completed.
+* `nfs://<host>/<path>/<file>.iso` URLs are mounted, the directory holding the ISO is mounted read-only from the NFS server.
+
+The temporary network uses DHCP on all interfaces, or the `ip=` parameters of the netboot kernel command line if any. It is
+removed once the ISO is no longer needed, and the node then configures its network as when booting the ISO from its own media,
+from the configuration directory (e.g. static configurations from the [network](configuration-directory.md#network) directory) or
+with DHCP otherwise.
 
 ### Cache configurations
 
@@ -265,3 +335,25 @@ The customized image can be booted as any other regular image. Below you can fin
     ```
 
    The installation starts automatically once the ISO has booted. The first virtual terminal shows the system journal with the installation progress, and a root shell is available on the second virtual terminal (`Alt+F2`) and on the serial console.
+
+* RAM disk ISO:
+
+   No disk is needed. Give the VM enough memory for the operating system plus the RAM disk usage, attach the ISO as a CD-ROM
+   device that stays attached across reboots and pin the SMBIOS UUID, as it identifies the node towards the Kubernetes cluster:
+
+    ```shell
+    virt-install --name customized-ramdisk \
+                --ram 24000 \
+                --vcpus 10 \
+                --uuid "$(uuidgen)" \
+                --import \
+                --disk path="customized.iso",device=cdrom,bus=sata,readonly=on \
+                --boot uefi \
+                --graphics none \
+                --console pty,target_type=serial \
+                --network network=default,model=virtio,mac=FE:C4:05:42:8B:01 \
+                --osinfo detect=on,name=sle-unknown \
+                --virt-type kvm
+    ```
+
+   The `elemental-ramdisk-install` service shows the installation progress on the console before the system boots.

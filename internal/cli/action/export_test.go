@@ -19,3 +19,6 @@ package action
 
 // ResolveOverlayPaths exposes resolveOverlayPaths for testing
 var ResolveOverlayPaths = resolveOverlayPaths
+
+// ResolveOutputPaths exposes resolveOutputPaths for testing
+var ResolveOutputPaths = resolveOutputPaths

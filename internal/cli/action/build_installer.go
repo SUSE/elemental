@@ -19,6 +19,7 @@ package action
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os/signal"
 	"syscall"
@@ -113,6 +114,9 @@ func digestInstallerMedia(ctx context.Context, s *sys.System, flags *cmdpkg.Inst
 	mType, format, err := installer.ParseImageType(flags.Type)
 	if err != nil {
 		return nil, err
+	}
+	if mType == installer.RAMDisk {
+		return nil, fmt.Errorf("media type %q is only supported by the customize command: %w", flags.Type, errors.ErrUnsupported)
 	}
 
 	media := installer.NewMedia(

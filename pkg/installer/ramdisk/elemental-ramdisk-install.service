@@ -1,0 +1,35 @@
+[Unit]
+Description=Elemental RAM disk installation
+Documentation=https://github.com/SUSE/elemental
+DefaultDependencies=no
+ConditionPathExists=/etc/initrd-release
+ConditionKernelCommandLine=elm.ramdisk
+
+# udev is required to find the ISO by label and to populate /dev/disk/by-label
+# for the partitions created on the RAM disk.
+Wants=systemd-udevd.service systemd-udev-trigger.service
+After=systemd-udevd.service systemd-udev-trigger.service systemd-modules-load.service
+
+# The root device only exists once the installation completed. Its label shows
+# up as soon as the partition is formatted, well before the OS is deployed into
+# it, so nothing must mount or probe it before this service finished.
+Before=initrd-root-device.target sysroot.mount systemd-fsck-root.service
+Before=firstboot-detect.service dracut-pre-mount.service dracut-mount.service
+
+OnFailure=emergency.target
+OnFailureJobMode=isolate
+
+Conflicts=initrd-switch-root.target umount.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+StandardOutput=journal+console
+StandardError=journal+console
+TimeoutStartSec=infinity
+# The installer environment mounts must not leak into any other mount namespace,
+# copies held there keep the ISO busy. The RAM disk itself is created in the
+# initrd mount namespace ('+' skips the private mount namespace).
+PrivateMounts=yes
+ExecStartPre=+/usr/sbin/elemental-ramdisk-install --prepare-disk
+ExecStart=/usr/sbin/elemental-ramdisk-install
