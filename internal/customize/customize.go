@@ -28,6 +28,7 @@ import (
 	"github.com/suse/elemental/v3/internal/config"
 	"github.com/suse/elemental/v3/internal/image"
 	"github.com/suse/elemental/v3/internal/image/install"
+	"github.com/suse/elemental/v3/internal/image/kubernetes"
 	"github.com/suse/elemental/v3/internal/template"
 	"github.com/suse/elemental/v3/pkg/deployment"
 	"github.com/suse/elemental/v3/pkg/fips"
@@ -40,6 +41,9 @@ import (
 
 const (
 	autoInstallerScriptName = "auto_installer.sh"
+	// defaultRAMDiskSize is the RAM disk size limit if not configured, memory is only
+	// consumed as data is written into the RAM disk.
+	defaultRAMDiskSize install.DiskSize = "16G"
 )
 
 //go:embed templates/auto_installer.sh.tpl
@@ -66,6 +70,12 @@ type Runner struct {
 
 func (r *Runner) Run(ctx context.Context, def *image.Definition, output config.Output) (err error) {
 	logger := r.System.Logger()
+
+	if def.Image.ImageType == installer.RAMDisk.String() && def.Configuration != nil && def.Configuration.Kubernetes.NodePassword == "" {
+		// RAM disk nodes lose their state on every reboot, a stable node password allows
+		// them to join the cluster again with the same hostname.
+		def.Configuration.Kubernetes.NodePassword = kubernetes.NodePasswordStable
+	}
 
 	logger.Info("Configuring image components")
 	rm, err := r.ConfigManager.ConfigureComponents(ctx, def.Configuration, output)
@@ -109,34 +119,9 @@ func (r *Runner) Run(ctx context.Context, def *image.Definition, output config.O
 		return err
 	}
 
-	mediaOpts := []installer.Option{
-		installer.WithOutputFile(def.Image.OutputImageName),
-	}
-	if mediaType == installer.Disk {
-		diskSizeStr := def.Configuration.Installation.RAW.DiskSize
-		if diskSizeStr == "" {
-			diskSizeStr = "12G"
-		}
-		if !diskSizeStr.IsValid() {
-			return fmt.Errorf("invalid disk size definition '%s'", diskSizeStr)
-		}
-		diskMiB, err := diskSizeStr.ToMiB()
-		if err != nil {
-			return fmt.Errorf("could not parse disk size '%s': %w", diskSizeStr, err)
-		}
-		mediaOpts = append(mediaOpts,
-			installer.WithRawDiskSize(deployment.MiB(diskMiB)),
-			installer.WithDiskFormat(diskFormat),
-		)
-	}
-
-	if len(def.Image.Overlays) > 0 && (mediaType != installer.Disk || diskFormat != installer.FormatQCOW2) {
-		return fmt.Errorf("overlays are only supported for qcow2 images")
-	}
-
-	netbootURL := def.Configuration.Installation.ISO.NetbootURL
-	if netbootURL != "" && mediaType == installer.ISO {
-		mediaOpts = append(mediaOpts, installer.WithNetbootURL(netbootURL))
+	mediaOpts, err := mediaOptions(def, mediaType, diskFormat)
+	if err != nil {
+		return err
 	}
 
 	// TODO(ipetrov117): Consider refactoring installer.Media, as right now
@@ -166,6 +151,57 @@ func (r *Runner) Run(ctx context.Context, def *image.Definition, output config.O
 
 	logger.Info("Customize complete")
 	return nil
+}
+
+// mediaOptions returns the installer media options for the given image definition and media type
+func mediaOptions(def *image.Definition, mediaType installer.MediaType, diskFormat installer.DiskFormat) ([]installer.Option, error) {
+	mediaOpts := []installer.Option{
+		installer.WithOutputFile(def.Image.OutputImageName),
+	}
+
+	switch mediaType {
+	case installer.Disk:
+		diskMiB, err := parseSize(def.Configuration.Installation.RAW.DiskSize, "12G", "disk")
+		if err != nil {
+			return nil, err
+		}
+		mediaOpts = append(mediaOpts,
+			installer.WithRawDiskSize(diskMiB),
+			installer.WithDiskFormat(diskFormat),
+		)
+	case installer.RAMDisk:
+		sizeMiB, err := parseSize(def.Configuration.Installation.RAMDisk.Size, defaultRAMDiskSize, "RAM disk")
+		if err != nil {
+			return nil, err
+		}
+		mediaOpts = append(mediaOpts, installer.WithRAMDiskSize(sizeMiB))
+	}
+
+	netbootURL := def.Configuration.Installation.ISO.NetbootURL
+	if netbootURL != "" && (mediaType == installer.ISO || mediaType == installer.RAMDisk) {
+		mediaOpts = append(mediaOpts, installer.WithNetbootURL(netbootURL))
+	}
+
+	if len(def.Image.Overlays) > 0 && (mediaType != installer.Disk || diskFormat != installer.FormatQCOW2) {
+		return nil, fmt.Errorf("overlays are only supported for qcow2 images")
+	}
+
+	return mediaOpts, nil
+}
+
+// parseSize parses the given size, or the default one if empty, into MiB
+func parseSize(size, defaultSize install.DiskSize, kind string) (deployment.MiB, error) {
+	if size == "" {
+		size = defaultSize
+	}
+	if !size.IsValid() {
+		return 0, fmt.Errorf("invalid %s size definition '%s'", kind, size)
+	}
+	sizeMiB, err := size.ToMiB()
+	if err != nil {
+		return 0, fmt.Errorf("could not parse %s size '%s': %w", kind, size, err)
+	}
+	return deployment.MiB(sizeMiB), nil
 }
 
 func loadISOInstallDesc(s *sys.System, iso, outputDir string) (dep *deployment.Deployment, err error) {
@@ -251,8 +287,9 @@ func parseDeployment(
 	}
 
 	// Make sure that we define a valid installer config script if such was not defined
-	// during the build process of the ISO that is currently being customized.
-	if installerDep.Installer.CfgScript == "" {
+	// during the build process of the ISO that is currently being customized. RAM disk
+	// media installs from the initrd and does not run any installer script.
+	if installerDep.Installer.CfgScript == "" && mediaType != installer.RAMDisk {
 		autoInst, err := writeAutoInstaller(fs, output.RootPath, mediaType)
 		if err != nil {
 			return nil, fmt.Errorf("writing default '%s' installer script: %w", autoInstallerScriptName, err)

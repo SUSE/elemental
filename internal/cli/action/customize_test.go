@@ -22,6 +22,7 @@ import (
 	. "github.com/onsi/gomega"
 
 	"github.com/suse/elemental/v3/internal/cli/action"
+	cmdpkg "github.com/suse/elemental/v3/internal/cli/cmd"
 	sysmock "github.com/suse/elemental/v3/pkg/sys/mock"
 	"github.com/suse/elemental/v3/pkg/sys/vfs"
 )
@@ -80,5 +81,47 @@ var _ = Describe("Customize overlays", Label("customize"), func() {
 		paths, err := action.ResolveOverlayPaths(fs, "/config/sub/../base.qcow2", []string{"node1"})
 		Expect(err).ToNot(HaveOccurred())
 		Expect(paths).To(Equal([]string{"/config/node1.qcow2"}))
+	})
+})
+
+var _ = Describe("Customize output paths", Label("customize"), func() {
+	var fs vfs.FS
+	var cleanup func()
+
+	BeforeEach(func() {
+		var err error
+		fs, cleanup, err = sysmock.TestFS(map[string]any{
+			"/output/.keep": []byte{},
+		})
+		Expect(err).ToNot(HaveOccurred())
+	})
+	AfterEach(func() {
+		cleanup()
+	})
+
+	DescribeTable("uses the media file extension for default image names",
+		func(mediaType, pattern string) {
+			imagePath, configPath := action.ResolveOutputPaths(fs, &cmdpkg.CustomizeFlags{
+				MediaType: mediaType,
+				ConfigDir: "/config",
+				Mode:      "embedded",
+			})
+			Expect(imagePath).To(MatchRegexp(pattern))
+			Expect(configPath).To(BeEmpty())
+		},
+		Entry("iso", "iso", `^/config/image-[0-9T-]+\.iso$`),
+		Entry("raw", "raw", `^/config/image-[0-9T-]+\.raw$`),
+		Entry("qcow2", "qcow2", `^/config/image-[0-9T-]+\.qcow2$`),
+		Entry("ramdisk-iso", "ramdisk-iso", `^/config/image-[0-9T-]+\.iso$`),
+	)
+
+	It("places default image names in a given output directory", func() {
+		imagePath, configPath := action.ResolveOutputPaths(fs, &cmdpkg.CustomizeFlags{
+			MediaType:  "ramdisk-iso",
+			OutputPath: "/output",
+			Mode:       "split",
+		})
+		Expect(imagePath).To(MatchRegexp(`^/output/image-[0-9T-]+\.iso$`))
+		Expect(configPath).To(MatchRegexp(`^/output/image-[0-9T-]+-config$`))
 	})
 })

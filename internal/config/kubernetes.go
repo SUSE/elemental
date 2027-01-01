@@ -247,6 +247,7 @@ func appendK8sConfigDeployScript(butaneCfg *butane.Config, k kubernetes.Kubernet
 		InitNode      kubernetes.Node
 		InstallPath   string
 		InstallScript string
+		NodePassword  string
 	}{
 		Nodes:         k.Nodes,
 		APIVIP4:       k.Network.APIVIP4,
@@ -256,6 +257,7 @@ func appendK8sConfigDeployScript(butaneCfg *butane.Config, k kubernetes.Kubernet
 		InitNode:      kubernetes.Node{},
 		InstallPath:   k8sInstallPath,
 		InstallScript: filepath.Join(k8sInstallPath, k8sInstallSh),
+		NodePassword:  k.NodePassword,
 	}
 
 	if initNode != nil {

@@ -51,6 +51,8 @@ raw:
 iso:
   device: /dev/sda
   netbootURL: http://server/installer.iso
+ramDisk:
+  size: 24G
 `
 
 var butaneYAML = `
@@ -79,6 +81,7 @@ nodes:
 network:
   apiHost: 192.168.120.100
   apiVIP: 192.168.120.100.sslip.io
+nodePassword: stable
 `
 
 var releaseYAML = `
@@ -132,6 +135,8 @@ var _ = Describe("Configuration", Label("configuration"), func() {
 		Expect(conf.Installation.RAW.DiskSize).To(Equal(install.DiskSize("35G")))
 		Expect(conf.Installation.ISO.Device).To(Equal("/dev/sda"))
 		Expect(conf.Installation.ISO.NetbootURL).To(Equal("http://server/installer.iso"))
+		Expect(conf.Installation.RAMDisk.Size).To(Equal(install.DiskSize("24G")))
+		Expect(conf.Kubernetes.NodePassword).To(Equal(kubernetes.NodePasswordStable))
 		Expect(conf.Installation.CryptoPolicy).To(Equal(crypto.FIPSPolicy))
 
 		Expect(conf.Kubernetes.Config.AgentFilePath).To(Equal(configDir.KubernetesAgentFilepath()))
@@ -312,8 +317,12 @@ raw:
   diskSize: 35X
 iso:
   netbootURL: server/installer.iso
+ramDisk:
+  size: 16GB
 `
 		Expect(fs.WriteFile(installFile, []byte(invalidInstallYAML), 0644)).To(Succeed())
+		clusterFile := filepath.Join(string(configDir), "kubernetes", "cluster.yaml")
+		Expect(fs.WriteFile(clusterFile, []byte("nodePassword: random\n"), 0644)).To(Succeed())
 
 		_, err := Parse(fs, configDir)
 		Expect(err).To(HaveOccurred())
@@ -321,6 +330,8 @@ iso:
 		Expect(err.Error()).To(ContainSubstring("field \"Configuration.Installation.Bootloader\" must be one of [grub none], but got \"invalid\""))
 		Expect(err.Error()).To(ContainSubstring("field \"Configuration.Installation.RAW.DiskSize\" must be a valid disk size (e.g., 10G, 500M), but got \"35X\""))
 		Expect(err.Error()).To(ContainSubstring("field \"Configuration.Installation.ISO.NetbootURL\" must be an http, https, or nfs URL, but got \"server/installer.iso\""))
+		Expect(err.Error()).To(ContainSubstring("field \"Configuration.Installation.RAMDisk.Size\" must be a valid disk size (e.g., 10G, 500M), but got \"16GB\""))
+		Expect(err.Error()).To(ContainSubstring("field \"Configuration.Kubernetes.NodePassword\" must be one of [stable rke2], but got \"random\""))
 	})
 
 	It("Validates the netboot URL scheme", func() {
@@ -576,6 +587,12 @@ var _ = Describe("Write", Label("configuration", "write"), func() {
 				RAW: install.RAW{
 					DiskSize: "35G",
 				},
+				RAMDisk: install.RAMDisk{
+					Size: "20G",
+				},
+			},
+			Kubernetes: kubernetes.Kubernetes{
+				NodePassword: kubernetes.NodePasswordRKE2,
 			},
 			Release: release.Release{
 				ManifestURI: "oci://registry.example.com/roundtrip:1.0",
@@ -607,6 +624,8 @@ var _ = Describe("Write", Label("configuration", "write"), func() {
 		Expect(parsed.Installation.Bootloader).To(Equal("grub"))
 		Expect(parsed.Installation.CryptoPolicy).To(Equal(crypto.FIPSPolicy))
 		Expect(parsed.Installation.RAW.DiskSize).To(Equal(install.DiskSize("35G")))
+		Expect(parsed.Installation.RAMDisk.Size).To(Equal(install.DiskSize("20G")))
+		Expect(parsed.Kubernetes.NodePassword).To(Equal(kubernetes.NodePasswordRKE2))
 		Expect(parsed.Release.ManifestURI).To(Equal("oci://registry.example.com/roundtrip:1.0"))
 		Expect(parsed.Release.Components.SystemdExtensions).To(HaveLen(1))
 		Expect(parsed.Release.Components.SystemdExtensions[0].Name).To(Equal("rke2"))

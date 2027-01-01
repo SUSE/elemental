@@ -30,6 +30,7 @@ import (
 	"github.com/suse/elemental/v3/internal/customize"
 	"github.com/suse/elemental/v3/internal/image"
 	"github.com/suse/elemental/v3/internal/image/install"
+	"github.com/suse/elemental/v3/internal/image/kubernetes"
 	"github.com/suse/elemental/v3/pkg/crypto"
 	"github.com/suse/elemental/v3/pkg/deployment"
 	"github.com/suse/elemental/v3/pkg/manifest/api/core"
@@ -528,6 +529,90 @@ disks:
 
 		err := customizeRunner.Run(context.Background(), def, output)
 		Expect(err).To(MatchError(ContainSubstring("only supported for qcow2")))
+	})
+
+	It("passes deployment object for RAM disk ISO media", func() {
+		var configured *image.Configuration
+		customizeRunner.ConfigManager = &configManagerMock{
+			configFunc: func(ctx context.Context, conf *image.Configuration, output config.Output) (*resolver.ResolvedManifest, error) {
+				configured = conf
+				return &resolver.ResolvedManifest{
+					CorePlatform: &core.ReleaseManifest{
+						Components: core.Components{
+							OperatingSystem: &core.OperatingSystem{Image: core.Image{ISO: expectedISO}},
+						},
+					},
+				}, nil
+			},
+		}
+		customizeDeployment := &deployment.Deployment{}
+		customizeRunner.Media = &mediaMock{
+			customizeFunc: func(d *deployment.Deployment) error {
+				customizeDeployment = d
+				return nil
+			},
+		}
+
+		def := &image.Definition{
+			Image: image.Image{
+				ImageType:       "ramdisk-iso",
+				OutputImageName: "customized.iso",
+			},
+			Configuration: &image.Configuration{
+				Installation: install.Installation{
+					Bootloader:    "grub",
+					KernelCmdLine: "console=ttyS0",
+					RAMDisk:       install.RAMDisk{Size: "24G"},
+				},
+			},
+		}
+
+		Expect(customizeRunner.Run(context.Background(), def, output)).To(Succeed())
+		Expect(configured.Kubernetes.NodePassword).To(Equal(kubernetes.NodePasswordStable))
+		Expect(customizeDeployment.Disks[0].Device).To(BeEmpty())
+		Expect(customizeDeployment.BootConfig.KernelCmdline).To(Equal("console=ttyS0"))
+		// RAM disk media does not run any installer script
+		Expect(customizeDeployment.Installer.CfgScript).To(BeEmpty())
+		Expect(vfs.Exists(fs, filepath.Join(output.RootPath, "auto_installer.sh"))).To(BeFalse())
+	})
+
+	It("keeps an explicitly configured node password for RAM disk ISO media", func() {
+		def := &image.Definition{
+			Image: image.Image{ImageType: "ramdisk-iso"},
+			Configuration: &image.Configuration{
+				Installation: install.Installation{Bootloader: "grub"},
+				Kubernetes:   kubernetes.Kubernetes{NodePassword: kubernetes.NodePasswordRKE2},
+			},
+		}
+
+		Expect(customizeRunner.Run(context.Background(), def, output)).To(Succeed())
+		Expect(def.Configuration.Kubernetes.NodePassword).To(Equal(kubernetes.NodePasswordRKE2))
+	})
+
+	It("keeps the default node password for other media", func() {
+		def := &image.Definition{
+			Image: image.Image{ImageType: "raw"},
+			Configuration: &image.Configuration{
+				Installation: install.Installation{Bootloader: "grub"},
+			},
+		}
+
+		Expect(customizeRunner.Run(context.Background(), def, output)).To(Succeed())
+		Expect(def.Configuration.Kubernetes.NodePassword).To(BeEmpty())
+	})
+
+	It("fails on an invalid RAM disk size", func() {
+		def := &image.Definition{
+			Image: image.Image{ImageType: "ramdisk-iso"},
+			Configuration: &image.Configuration{
+				Installation: install.Installation{
+					RAMDisk: install.RAMDisk{Size: "16GB"},
+				},
+			},
+		}
+
+		err := customizeRunner.Run(context.Background(), def, output)
+		Expect(err).To(MatchError("invalid RAM disk size definition '16GB'"))
 	})
 
 	It("fails to resize RAW disk", func() {

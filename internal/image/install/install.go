@@ -64,6 +64,7 @@ type Installation struct {
 	KernelCmdLine string        `yaml:"kernelCmdLine"`
 	RAW           RAW           `yaml:"raw"`
 	ISO           ISO           `yaml:"iso"`
+	RAMDisk       RAMDisk       `yaml:"ramDisk"`
 	CryptoPolicy  crypto.Policy `yaml:"cryptoPolicy" validate:"omitempty,oneof=fips default"`
 }
 
@@ -74,4 +75,10 @@ type RAW struct {
 type ISO struct {
 	Device     string `yaml:"device"`
 	NetbootURL string `yaml:"netbootURL" validate:"omitempty,netbooturl"`
+}
+
+// RAMDisk holds the configuration of RAM disk based live ISOs. Nodes booting from such
+// an ISO install the OS into a loop device backed by a tmpfs file of the given size.
+type RAMDisk struct {
+	Size DiskSize `yaml:"size" validate:"omitempty,disksize"`
 }

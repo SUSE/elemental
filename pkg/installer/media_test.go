@@ -28,6 +28,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"go.yaml.in/yaml/v3"
 
 	"github.com/suse/elemental/v3/pkg/bootloader"
 	"github.com/suse/elemental/v3/pkg/deployment"
@@ -145,9 +146,10 @@ var _ = Describe("InstallerMedia", Label("installermedia"), func() {
 			m installer.MediaType
 			f installer.DiskFormat
 		}{
-			"iso":   {installer.ISO, installer.FormatRaw},
-			"raw":   {installer.Disk, installer.FormatRaw},
-			"qcow2": {installer.Disk, installer.FormatQCOW2},
+			"iso":         {installer.ISO, installer.FormatRaw},
+			"raw":         {installer.Disk, installer.FormatRaw},
+			"qcow2":       {installer.Disk, installer.FormatQCOW2},
+			"ramdisk-iso": {installer.RAMDisk, installer.FormatRaw},
 		} {
 			m, f, err := installer.ParseImageType(imgType)
 			Expect(err).ToNot(HaveOccurred())
@@ -350,4 +352,213 @@ var _ = Describe("InstallerMedia", Label("installermedia"), func() {
 		Expect(err).ToNot(Succeed())
 		Expect(err.Error()).To(ContainSubstring("failed to run xorriso"))
 	})
+	Describe("RAM disk ISO", func() {
+		var installDesc *deployment.Deployment
+		var xorrisoCalls [][]string
+		var mappedInitrd, mappedGrubenv, mappedInstallDesc []byte
+
+		BeforeEach(func() {
+			xorrisoCalls = nil
+			mappedInitrd, mappedGrubenv, mappedInstallDesc = nil, nil, nil
+
+			installDesc = deployment.New(deployment.WithRecoveryPartition(0))
+			installDesc.SourceOS = deployment.NewRawSrc(installer.SquashfsPath)
+			installDesc.Disks[0].Device = "/dev/sda"
+			installDesc.Installer.CfgScript = "/run/initramfs/live/LiveOS/setup.sh"
+			installDesc.BootConfig.KernelCmdline = "console=ttyS0"
+
+			Expect(vfs.MkdirAll(fs, "/some/dir/build", vfs.DirPerm)).To(Succeed())
+			_, err := fs.Create("/some/dir/installer.iso")
+			Expect(err).To(Succeed())
+			Expect(fs.WriteFile("/some/dir/initrdExt.cpio", []byte("ignition"), vfs.FilePerm)).To(Succeed())
+
+			sideEffects["xorriso"] = func(args ...string) ([]byte, error) {
+				xorrisoCalls = append(xorrisoCalls, args)
+				for i, arg := range args {
+					switch arg {
+					case "-extract":
+						src, dst := args[i+1], args[i+2]
+						switch src {
+						case "Install/install.yaml":
+							data, err := yaml.Marshal(installDesc)
+							Expect(err).ToNot(HaveOccurred())
+							Expect(fs.WriteFile(dst, data, vfs.FilePerm)).To(Succeed())
+						case "/boot":
+							Expect(vfs.MkdirAll(fs, filepath.Join(dst, "sles", "6.12.0"), vfs.DirPerm)).To(Succeed())
+							Expect(fs.WriteFile(filepath.Join(dst, "sles", "6.12.0", "initrd"), []byte("orig!"), vfs.FilePerm)).To(Succeed())
+							Expect(fs.WriteFile(filepath.Join(dst, "grubenv"), []byte("env"), vfs.FilePerm)).To(Succeed())
+						default:
+							Expect(vfs.MkdirAll(fs, filepath.Dir(dst), vfs.DirPerm)).To(Succeed())
+							Expect(fs.WriteFile(dst, []byte("isoext"), vfs.FilePerm)).To(Succeed())
+						}
+						return []byte{}, nil
+					case "-outdev":
+						for j := range args {
+							if args[j] != "-map" {
+								continue
+							}
+							var err error
+							switch args[j+2] {
+							case "/boot/sles/6.12.0/initrd":
+								mappedInitrd, err = fs.ReadFile(args[j+1])
+							case "/boot/grubenv":
+								mappedGrubenv, err = fs.ReadFile(args[j+1])
+							case "/":
+								if ok, _ := vfs.Exists(fs, filepath.Join(args[j+1], "Install", "install.yaml")); ok {
+									mappedInstallDesc, err = fs.ReadFile(filepath.Join(args[j+1], "Install", "install.yaml"))
+								}
+							}
+							Expect(err).ToNot(HaveOccurred())
+						}
+						_, err := fs.Create(args[i+1])
+						Expect(err).To(Succeed())
+						return []byte{}, nil
+					}
+				}
+				return []byte{}, nil
+			}
+			sideEffects["grub2-editenv"] = func(args ...string) ([]byte, error) {
+				if args[1] == "set" {
+					Expect(fs.WriteFile(args[0], []byte(strings.Join(args[2:], "\n")), vfs.FilePerm)).To(Succeed())
+				}
+				return []byte{}, nil
+			}
+		})
+
+		newMedia := func(size deployment.MiB) *installer.Media {
+			media := installer.NewMedia(
+				context.Background(), s, installer.RAMDisk,
+				installer.WithBootloader(bootloader.NewNone(s)),
+				installer.WithRAMDiskSize(size),
+			)
+			media.InputFile = "/some/dir/installer.iso"
+			media.OutputDir = "/some/dir/build"
+			media.Name = "ramdisk"
+			return media
+		}
+
+		customizeDeployment := func() *deployment.Deployment {
+			return &deployment.Deployment{
+				BootConfig: &deployment.BootConfig{
+					Bootloader:       "grub",
+					KernelCmdline:    "console=ttyS0 fips=1 boot=LABEL=EFI",
+					InitrdExtensions: []string{"/some/dir/initrdExt.cpio"},
+				},
+			}
+		}
+
+		It("customizes a RAM disk ISO", func() {
+			media := newMedia(16384)
+			Expect(media.Label).To(Equal("LIVE"))
+			Expect(media.Customize(customizeDeployment())).To(Succeed())
+
+			Expect(vfs.Exists(fs, "/some/dir/build/ramdisk.iso")).To(BeTrue())
+			Expect(vfs.Exists(fs, "/some/dir/build/ramdisk.iso.sha256")).To(BeTrue())
+
+			// The live setup script is dropped from the ISO
+			outdev := xorrisoCalls[len(xorrisoCalls)-1]
+			Expect(strings.Join(outdev, " ")).To(ContainSubstring("-boot_image any replay -rm /LiveOS/setup.sh"))
+
+			// Boots straight into the system installed in the RAM disk
+			Expect(string(mappedGrubenv)).To(Equal(
+				"cmdline=root=LABEL=SYSTEM rootfstype=btrfs rootflags=subvol=@/.snapshots/1/snapshot " +
+					"elm.ramdisk=16384M rd.retry=3600 console=ttyS0 fips=1 boot=LABEL=EFI",
+			))
+
+			// Original initrd, deployment initrd extensions and the RAM disk installer, 4 bytes aligned
+			Expect(mappedInitrd).ToNot(BeNil())
+			Expect(string(mappedInitrd[:16])).To(Equal("orig!\x00\x00\x00ignition"))
+			cpioList := string(mappedInitrd[16:])
+			Expect(cpioList).To(HavePrefix("etc\x00"))
+			Expect(cpioList).ToNot(ContainSubstring(".\x00"))
+			Expect(cpioList).To(ContainSubstring("\x00usr/sbin/elemental-ramdisk-install\x00"))
+			Expect(cpioList).To(ContainSubstring("\x00usr/lib/systemd/system/elemental-ramdisk-install.service\x00"))
+			Expect(cpioList).To(ContainSubstring("\x00etc/systemd/system/initrd.target.requires/elemental-ramdisk-install.service\x00"))
+			Expect(cpioList).To(ContainSubstring("\x00etc/systemd/system/dev-disk-by\\x2dlabel-SYSTEM.device.d/50-elemental-ramdisk.conf\x00"))
+			Expect(cpioList).To(ContainSubstring("\x00etc/udev/rules.d/90-elemental-ramdisk.rules\x00"))
+			Expect(runner.MatchMilestones([][]string{{"cpio", "-0", "-o", "-H", "newc", "-R", "0:0"}})).To(Succeed())
+
+			// Installation description without recovery partition, target device and live setup script
+			Expect(mappedInstallDesc).ToNot(BeNil())
+			written := &deployment.Deployment{}
+			Expect(yaml.Unmarshal(mappedInstallDesc, written)).To(Succeed())
+			Expect(written.GetRecoveryPartition()).To(BeNil())
+			Expect(written.GetSystemPartition()).ToNot(BeNil())
+			Expect(written.Disks[0].Device).To(BeEmpty())
+			Expect(written.Installer.CfgScript).To(BeEmpty())
+			Expect(written.SourceOS.URI()).To(Equal(installer.SquashfsPath))
+			Expect(written.BootConfig.InitrdExtensions).To(Equal([]string{"/run/initramfs/live/Install/initrdExt.cpio"}))
+		})
+
+		It("includes initrd extensions already shipped in the ISO", func() {
+			installDesc.BootConfig.InitrdExtensions = []string{"/run/initramfs/live/Install/base.cpio"}
+			installDesc.Installer.CfgScript = ""
+			installDesc.Snapshotter = &deployment.SnapshotterConfig{Name: "overwrite"}
+			installDesc.GetSystemPartition().FileSystem = deployment.Ext4
+
+			Expect(newMedia(8192).Customize(&deployment.Deployment{})).To(Succeed())
+
+			Expect(string(mappedInitrd[:14])).To(Equal("orig!\x00\x00\x00isoext"))
+			Expect(string(mappedGrubenv)).To(Equal("cmdline=root=LABEL=SYSTEM rootfstype=ext4 elm.ramdisk=8192M rd.retry=3600 console=ttyS0"))
+			Expect(xorrisoCalls[len(xorrisoCalls)-1]).ToNot(ContainElement("-rm"))
+		})
+
+		It("creates a netboot directory fetching the RAM disk ISO from the network", func() {
+			bl := &recordingBootloader{}
+			media := installer.NewMedia(
+				context.Background(), s, installer.RAMDisk,
+				installer.WithBootloader(bl),
+				installer.WithRAMDiskSize(16384),
+				installer.WithNetbootURL("http://server/ramdisk.iso"),
+			)
+			media.InputFile = "/some/dir/installer.iso"
+			media.OutputDir = "/some/dir/build"
+			media.Name = "ramdisk"
+
+			Expect(media.Customize(customizeDeployment())).To(Succeed())
+
+			// The netboot kernel and initrd are taken from the customized ISO
+			var extractedFromOutput bool
+			for _, call := range xorrisoCalls {
+				if slices.Contains(call, "-extract") && slices.Contains(call, "/some/dir/build/ramdisk.iso") {
+					extractedFromOutput = true
+				}
+			}
+			Expect(extractedFromOutput).To(BeTrue())
+
+			Expect(bl.netboot).To(HaveLen(1))
+			Expect(bl.netboot[0].Target).To(Equal("/some/dir/build/ramdisk-netboot"))
+			// Booted from the ISO kernel path, as the FIPS check looks it up in the installed ESP
+			Expect(bl.netboot[0].KeepKernelPath).To(BeTrue())
+			Expect(bl.netboot[0].KernelCmdline).To(Equal(
+				"root=LABEL=SYSTEM rootfstype=btrfs rootflags=subvol=@/.snapshots/1/snapshot " +
+					"elm.ramdisk=16384M rd.retry=3600 console=ttyS0 fips=1 boot=LABEL=EFI " +
+					"elm.ramdisk.url=http://server/ramdisk.iso",
+			))
+			// The ISO itself keeps booting from its own media
+			Expect(string(mappedGrubenv)).ToNot(ContainSubstring("elm.ramdisk.url"))
+
+		})
+
+		It("fails without a RAM disk size", func() {
+			err := newMedia(0).Customize(customizeDeployment())
+			Expect(err).To(MatchError(ContainSubstring("undefined RAM disk size")))
+		})
+
+		It("fails if the RAM disk cannot hold the partitions", func() {
+			err := newMedia(deployment.EfiSize).Customize(customizeDeployment())
+			Expect(err).To(MatchError(ContainSubstring("RAM disk size of 1024MiB is too small")))
+		})
+	})
 })
+
+// recordingBootloader records the netboot installations
+type recordingBootloader struct {
+	bootloader.None
+	netboot []bootloader.InstallCtx
+}
+
+func (r *recordingBootloader) InstallNetboot(i bootloader.InstallCtx) error {
+	r.netboot = append(r.netboot, i)
+	return nil
+}

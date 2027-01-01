@@ -69,7 +69,8 @@ var _ = Describe("CPIO files creator with mock runner", Label("cpio"), func() {
 
 		data, err := tfs.ReadFile("/output/cpiofile")
 		Expect(err).NotTo(HaveOccurred())
-		Expect(string(data)).To(Equal(".\x00file1\x00file2\x00subdir\x00subdir/file3\x00"))
+		Expect(string(data)).To(Equal("file1\x00file2\x00subdir\x00subdir/file3\x00"))
+		Expect(runner.CmdsMatch([][]string{{"cpio", "-0", "-o", "-H", "newc", "-R", "0:0"}})).To(Succeed())
 	})
 
 	It("extracts a CPIO file to the given target", func() {

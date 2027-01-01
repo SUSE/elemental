@@ -63,12 +63,15 @@ type MediaType int
 const (
 	ISO MediaType = iota + 1
 	Disk
+	// RAMDisk is a live ISO installing itself into a RAM disk at boot, for diskless nodes
+	RAMDisk
 )
 
 const (
-	iso   = "iso"
-	raw   = "raw"
-	qcow2 = "qcow2"
+	iso        = "iso"
+	raw        = "raw"
+	qcow2      = "qcow2"
+	ramDiskISO = "ramdisk-iso"
 )
 
 // DiskFormat is the container format of the image file produced for Disk media
@@ -96,6 +99,8 @@ func (m MediaType) String() string {
 		return iso
 	case Disk:
 		return raw
+	case RAMDisk:
+		return ramDiskISO
 	default:
 		return "unknown"
 	}
@@ -107,12 +112,14 @@ func StringToMediaType(mType string) (MediaType, error) {
 		return Disk, nil
 	case iso:
 		return ISO, nil
+	case ramDiskISO:
+		return RAMDisk, nil
 	default:
 		return 0, fmt.Errorf("unsupported media type %s: %w", mType, errors.ErrUnsupported)
 	}
 }
 
-// ParseImageType parses an image type string ('iso', 'raw' or 'qcow2') into the media type
+// ParseImageType parses an image type string ('iso', 'ramdisk-iso', 'raw' or 'qcow2') into the media type
 // and, for Disk media, the disk image format to produce.
 func ParseImageType(imgType string) (MediaType, DiskFormat, error) {
 	mType, err := StringToMediaType(imgType)
@@ -142,6 +149,7 @@ type Media struct {
 	rawDiskSize deployment.MiB
 	netbootURL  string
 	diskFormat  DiskFormat
+	ramDiskSize deployment.MiB
 }
 
 // WithBootloader allows to create an ISO object with the given bootloader interface instance
@@ -200,7 +208,7 @@ func NewMedia(ctx context.Context, s *sys.System, mType MediaType, opts ...Optio
 	if media.bl == nil {
 		media.bl, _ = bootloader.New(bootloader.BootGrub, media.s)
 	}
-	if media.mType == ISO {
+	if media.mType == ISO || media.mType == RAMDisk {
 		media.Label = "LIVE"
 	}
 	return media
@@ -387,38 +395,26 @@ func (i *Media) Customize(d *deployment.Deployment) (err error) {
 
 	m := map[string]string{}
 
-	grubEnvPath := filepath.Join(tempDir, "grubenv")
-	err = i.recreateGrubenv(grubEnvPath, d.Installer.KernelCmdline, installDesc)
-	if err != nil {
-		return fmt.Errorf("failed rewriting grubenv file: %w", err)
-	}
-	m[grubEnvPath] = "/boot/grubenv"
+	// RAM disk media boots the installed system, its kernel command line and the live
+	// setup script are handled once the deployment is merged.
+	hasLiveScript := installDesc.Installer.CfgScript != ""
+	if i.mType != RAMDisk {
+		grubEnvPath := filepath.Join(tempDir, "grubenv")
+		err = i.recreateGrubenv(grubEnvPath, d.Installer.KernelCmdline, installDesc)
+		if err != nil {
+			return fmt.Errorf("failed rewriting grubenv file: %w", err)
+		}
+		m[grubEnvPath] = "/boot/grubenv"
 
-	if d.Installer.CfgScript != "" {
-		m[d.Installer.CfgScript] = filepath.Join("/", liveDir, cfgScript)
+		if d.Installer.CfgScript != "" {
+			m[d.Installer.CfgScript] = filepath.Join("/", liveDir, cfgScript)
+		}
 	}
 
-	var ovDir string
 	if d.Installer.OverlayTree != nil {
-		if d.Installer.OverlayTree.IsDir() {
-			ovDir = d.Installer.OverlayTree.URI()
-		} else {
-			ovDir = filepath.Join(tempDir, "overlay")
-			err = vfs.MkdirAll(i.s.FS(), ovDir, vfs.FilePerm)
-			if err != nil {
-				return fmt.Errorf("could note create working directory for installer ISO build: %w", err)
-			}
-			unpacker, err := unpack.NewUnpacker(
-				i.s, d.Installer.OverlayTree,
-				append(i.unpackOpts, unpack.WithRsyncFlags(rsync.OverlayTreeSyncFlags()...))...,
-			)
-			if err != nil {
-				return fmt.Errorf("could not initiate overlay unpacker: %w", err)
-			}
-			_, err = unpacker.Unpack(i.ctx, ovDir, reservedPaths()...)
-			if err != nil {
-				return fmt.Errorf("overlay unpack failed: %w", err)
-			}
+		ovDir, err := i.prepareInstallerOverlay(tempDir, d.Installer.OverlayTree)
+		if err != nil {
+			return err
 		}
 		m[ovDir] = "/"
 	}
@@ -440,6 +436,13 @@ func (i *Media) Customize(d *deployment.Deployment) (err error) {
 		return fmt.Errorf("failed merging deployment description: %w", err)
 	}
 
+	if i.mType == RAMDisk {
+		err = i.prepareRAMDiskDeployment(installDesc)
+		if err != nil {
+			return fmt.Errorf("failed preparing RAM disk deployment: %w", err)
+		}
+	}
+
 	err = i.increaseRecoverySize(m, installDesc)
 	if err != nil {
 		return fmt.Errorf("failed computing recovery size increasal: %w", err)
@@ -455,6 +458,8 @@ func (i *Media) Customize(d *deployment.Deployment) (err error) {
 		err = i.customizeISOMedia(tempDir, installDesc, m)
 	case Disk:
 		err = i.customizeDisk(tempDir, installDesc, m)
+	case RAMDisk:
+		err = i.customizeRAMDiskISO(tempDir, assetsPath, installDesc, m, hasLiveScript)
 	default:
 		err = fmt.Errorf("unknown media type: %w", errors.ErrUnsupported)
 	}
@@ -463,6 +468,32 @@ func (i *Media) Customize(d *deployment.Deployment) (err error) {
 	}
 
 	return i.writeChecksum()
+}
+
+// prepareInstallerOverlay returns a local directory holding the given installer overlay tree,
+// unpacking it into tempDir if it is not a directory already.
+func (i Media) prepareInstallerOverlay(tempDir string, overlay *deployment.ImageSource) (string, error) {
+	if overlay.IsDir() {
+		return overlay.URI(), nil
+	}
+
+	ovDir := filepath.Join(tempDir, "overlay")
+	err := vfs.MkdirAll(i.s.FS(), ovDir, vfs.FilePerm)
+	if err != nil {
+		return "", fmt.Errorf("could note create working directory for installer ISO build: %w", err)
+	}
+	unpacker, err := unpack.NewUnpacker(
+		i.s, overlay,
+		append(i.unpackOpts, unpack.WithRsyncFlags(rsync.OverlayTreeSyncFlags()...))...,
+	)
+	if err != nil {
+		return "", fmt.Errorf("could not initiate overlay unpacker: %w", err)
+	}
+	_, err = unpacker.Unpack(i.ctx, ovDir, reservedPaths()...)
+	if err != nil {
+		return "", fmt.Errorf("overlay unpack failed: %w", err)
+	}
+	return ovDir, nil
 }
 
 // writeChecksum computes the checksum for the current media output file and writes
@@ -537,7 +568,7 @@ func (i *Media) sanitize() error {
 		}
 		i.OutputDir = path
 	}
-	if i.Label == "" && i.mType == ISO {
+	if i.Label == "" && (i.mType == ISO || i.mType == RAMDisk) {
 		return fmt.Errorf("undefined label for the installer filesystem")
 	}
 
@@ -577,10 +608,14 @@ func (i Media) customizeISOMedia(tempDir string, d *deployment.Deployment, fileM
 		return nil
 	}
 
-	return i.customizeNetbootDir(tempDir, d)
+	cmdline := fmt.Sprintf("%s %s", deployment.NetbootKernelCmdline(i.netbootURL), d.Installer.KernelCmdline)
+	return i.customizeNetbootDir(tempDir, cmdline, false)
 }
 
-func (i Media) customizeNetbootDir(tempDir string, d *deployment.Deployment) error {
+// customizeNetbootDir creates the netboot directory next to the output ISO, booting the
+// kernel and initrd of the output ISO with the given kernel command line. With keepKernelPath the
+// kernel and initrd keep the same path as in the ISO.
+func (i Media) customizeNetbootDir(tempDir, cmdline string, keepKernelPath bool) error {
 	extractDir := filepath.Join(tempDir, "netboot")
 	err := extractISO(i.s, i.outputFile, "/boot", filepath.Join(extractDir, "boot"))
 	if err != nil {
@@ -597,18 +632,18 @@ func (i Media) customizeNetbootDir(tempDir string, d *deployment.Deployment) err
 	}
 	i.s.Logger().Info("Preparing netboot directory at %s", netbootDir)
 
-	cmdline := fmt.Sprintf("%s %s", deployment.NetbootKernelCmdline(i.netbootURL), d.Installer.KernelCmdline)
-
-	err = i.bl.InstallNetboot(bootloader.InstallCtx{RootDir: extractDir, Target: netbootDir, KernelCmdline: cmdline})
+	err = i.bl.InstallNetboot(bootloader.InstallCtx{
+		RootDir: extractDir, Target: netbootDir, KernelCmdline: cmdline, KeepKernelPath: keepKernelPath,
+	})
 	if err != nil {
 		return fmt.Errorf("installing netboot bootloader: %w", err)
 	}
-
 	return nil
 }
 
-func (i Media) customizeISO(inputFile, outputFile string, fileMap map[string]string) error {
+func (i Media) customizeISO(inputFile, outputFile string, fileMap map[string]string, extraArgs ...string) error {
 	args := []string{"-indev", inputFile, "-outdev", outputFile, "-boot_image", "any", "replay"} //nolint:goconst
+	args = append(args, extraArgs...)
 
 	for f, m := range fileMap {
 		args = append(args, "-map", f, m)
@@ -789,7 +824,7 @@ func (i Media) writeInstallDescription(installPath string, d *deployment.Deploym
 	d.SourceOS = deployment.NewRawSrc(SquashfsPath)
 	d.Installer.OverlayTree = deployment.NewDirSrc(LiveMountPoint)
 
-	if i.mType == Disk {
+	if i.mType == Disk || i.mType == RAMDisk {
 		for _, disk := range d.Disks {
 			disk.Device = ""
 		}
@@ -866,10 +901,14 @@ func (i Media) customizeDisk(tempDir string, d *deployment.Deployment, mappedFil
 
 // extension returns the file extension of the media output file
 func (i Media) extension() string {
-	if i.mType == Disk {
+	switch i.mType {
+	case Disk:
 		return i.diskFormat.String()
+	case RAMDisk:
+		return iso
+	default:
+		return i.mType.String()
 	}
-	return i.mType.String()
 }
 
 // createDiskImage creates the disk image output file with the given partitions. For qcow2

@@ -29,6 +29,11 @@ const (
 	NodeTypeAgent  = "agent"
 )
 
+const (
+	NodePasswordStable = "stable"
+	NodePasswordRKE2   = "rke2"
+)
+
 type Kubernetes struct {
 	// RemoteManifests - manifest URLs specified under config/kubernetes/cluster.yaml
 	RemoteManifests []string `yaml:"manifests,omitempty" validate:"dive,required,url"`
@@ -41,6 +46,12 @@ type Kubernetes struct {
 	Config         Config  `yaml:"-"`
 
 	EmbeddedRegistry *EmbeddedRegistry `yaml:"embeddedRegistry,omitempty" validate:"omitempty"`
+
+	// NodePassword defines how the RKE2 node password is handled. 'stable' derives the node password
+	// from the cluster token and the machine SMBIOS UUID, so a node re-registering with the same
+	// hostname is accepted after losing its state (e.g. RAM disk based nodes after a reboot).
+	// 'rke2' keeps the RKE2 default of a randomly generated password.
+	NodePassword string `yaml:"nodePassword,omitempty" validate:"omitempty,oneof=stable rke2"`
 }
 
 type EmbeddedRegistry struct {
